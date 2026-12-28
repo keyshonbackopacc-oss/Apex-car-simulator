@@ -145,15 +145,13 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
   scene.add(ground);
 
   // 3. Glossy Reflective Sunset Ocean (East horizon)
-  const oceanGeo = new THREE.PlaneGeometry(760, 1200, 20, 20);
+  const oceanGeo = new THREE.PlaneGeometry(760, 1200, 1, 1);
   oceanGeo.rotateX(-Math.PI / 2);
-  const oceanMat = new THREE.MeshPhysicalMaterial({
+  const oceanMat = new THREE.MeshStandardMaterial({
     color: 0x0c4a6e,
-    roughness: 0.1,
-    metalness: 0.35,
-    clearcoat: 1.0,
-    clearcoatRoughness: 0.06,
-    envMapIntensity: 1.8,
+    roughness: 0.12,
+    metalness: 0.55,
+    envMapIntensity: 1.5,
   });
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
   oceanMesh.position.set(550, -0.35, 0);
@@ -217,13 +215,11 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
         ? plazaMat
         : seg.kind === 'parking'
           ? parkingMat
-          : new THREE.MeshPhysicalMaterial({
+          : new THREE.MeshStandardMaterial({
               map: textures.createTiledAsphalt(seg.width, seg.length),
-              roughness: 0.36, // Sleek glossy sunset sheen
-              metalness: 0.18,
-              clearcoat: 0.35,
-              clearcoatRoughness: 0.38,
-              envMapIntensity: 1.25,
+              roughness: 0.38, // Sleek sunset sheen with fast PBR shader
+              metalness: 0.2,
+              envMapIntensity: 1.15,
             });
 
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(seg.width, thickness, seg.length), roadMat);
@@ -304,8 +300,8 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
   rbRing.position.set(0, 0.44, 0);
   scene.add(rbRing);
   const rbSculpt = new THREE.Mesh(
-    new THREE.TorusKnotGeometry(1.85, 0.34, 72, 14),
-    new THREE.MeshPhysicalMaterial({ color: 0xe2e8f0, metalness: 0.96, roughness: 0.12, clearcoat: 1.0 }),
+    new THREE.TorusKnotGeometry(1.85, 0.34, 42, 8),
+    new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.92, roughness: 0.16 }),
   );
   rbSculpt.position.set(0, 3.3, 0);
   rbSculpt.castShadow = true;
@@ -329,12 +325,11 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
 
   const garageFloor = new THREE.Mesh(
     new THREE.BoxGeometry(gW, 0.12, gD),
-    new THREE.MeshPhysicalMaterial({
+    new THREE.MeshStandardMaterial({
       map: textures.garageFloorMap,
-      roughness: 0.14,
-      metalness: 0.38,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.1,
+      roughness: 0.18,
+      metalness: 0.42,
+      envMapIntensity: 1.25,
     }),
   );
   garageFloor.position.y = 0.06;
@@ -348,7 +343,7 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     const localZ = bayPos.z - GARAGE_CENTER.z;
     const pad = new THREE.Mesh(
       new THREE.BoxGeometry(3.9, 0.04, 6.2),
-      new THREE.MeshPhysicalMaterial({ color: 0x141923, roughness: 0.2, metalness: 0.45, clearcoat: 0.8 }),
+      new THREE.MeshStandardMaterial({ color: 0x141923, roughness: 0.24, metalness: 0.5 }),
     );
     pad.position.set(localX, 0.12, localZ);
     pad.receiveShadow = true;
@@ -362,12 +357,12 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
 
   const wallConcreteMat = new THREE.MeshStandardMaterial({ color: 0x1a202c, roughness: 0.6, metalness: 0.25 });
   const steelMat = new THREE.MeshStandardMaterial({ color: 0x0b111b, roughness: 0.32, metalness: 0.85 });
-  const glassCurtainMat = new THREE.MeshPhysicalMaterial({
+  const glassCurtainMat = new THREE.MeshStandardMaterial({
     color: 0x9ec9ed,
-    roughness: 0.06,
-    metalness: 0.2,
+    roughness: 0.1,
+    metalness: 0.35,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.34,
     depthWrite: false,
   });
 
@@ -432,7 +427,7 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
 
   // 7. Architectural Downtown Skyline with Stepped Penthouses & Sunset Reflections
   const bldgMats = [
-    new THREE.MeshPhysicalMaterial({ map: textures.buildingGlassMap, roughness: 0.16, metalness: 0.72, clearcoat: 0.8 }),
+    new THREE.MeshStandardMaterial({ map: textures.buildingGlassMap, roughness: 0.18, metalness: 0.72, envMapIntensity: 1.25 }),
     new THREE.MeshStandardMaterial({ map: textures.buildingWarmMap, roughness: 0.72, metalness: 0.08 }),
     new THREE.MeshStandardMaterial({ map: textures.buildingModernMap, roughness: 0.5, metalness: 0.3 }),
   ];

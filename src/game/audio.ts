@@ -119,7 +119,7 @@ export class EngineAudio {
 
       const shaper = ctx.createWaveShaper();
       shaper.curve = makeDistortionCurve(14);
-      shaper.oversample = '2x';
+      shaper.oversample = 'none';
       this.shaper = shaper;
 
       const lowpass = ctx.createBiquadFilter();

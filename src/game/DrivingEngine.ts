@@ -131,6 +131,7 @@ function normalizeAngle(a: number): number {
 export class DrivingEngine {
   private container: HTMLElement;
   private isSoftwareGl: boolean;
+  private isMobile: boolean;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
@@ -238,18 +239,22 @@ export class DrivingEngine {
     this.container = container;
     this.onHudUpdate = onHudUpdate;
     this.isSoftwareGl = detectSoftwareGl();
+    this.isMobile =
+      /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
 
-    // Renderer
+    // Renderer (tuned for smooth 60 FPS on phones without sacrificing crispness)
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isMobile,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.18;
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    const maxDpr = this.isSoftwareGl ? 1 : this.isMobile ? 1.0 : Math.min(window.devicePixelRatio, 1.75);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.isMobile ? THREE.BasicShadowMap : THREE.PCFShadowMap;
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     container.appendChild(this.renderer.domElement);
 
@@ -259,7 +264,9 @@ export class DrivingEngine {
     this.scene.fog = new THREE.FogExp2(0xe2b494, 0.0023);
 
     // Procedural PBR textures FIRST so we can bake the sunset sky dome into PMREM car reflections!
-    this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
+    const rawAniso = this.renderer.capabilities.getMaxAnisotropy();
+    const cappedAniso = this.isMobile ? Math.min(2, rawAniso) : Math.min(4, rawAniso);
+    this.textures = createProceduralTextures(cappedAniso);
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     pmrem.compileEquirectangularShader();
     this.scene.environment = pmrem.fromEquirectangular(this.textures.skyDomeMap).texture;
@@ -267,7 +274,7 @@ export class DrivingEngine {
 
     // Camera
     const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
-    this.camera = new THREE.PerspectiveCamera(68, aspect, 0.12, 950);
+    this.camera = new THREE.PerspectiveCamera(68, aspect, 0.2, this.isMobile ? 650 : 950);
 
     // Dramatic Asphalt 8 Golden-Hour Sunset lighting rig (warm amber key + cool twilight cobalt sky fill)
     const hemi = new THREE.HemisphereLight(0x7aaee8, 0x5c4636, 0.95);
@@ -277,16 +284,17 @@ export class DrivingEngine {
     const sun = new THREE.DirectionalLight(0xffcf94, 3.05);
     sun.position.set(88, 38, 42);
     sun.castShadow = !this.isSoftwareGl;
-    sun.shadow.mapSize.set(2048, 2048);
+    const shadowSize = this.isMobile ? 1024 : 1536;
+    sun.shadow.mapSize.set(shadowSize, shadowSize);
     sun.shadow.camera.near = 10;
-    sun.shadow.camera.far = 320;
-    const d = 58;
+    sun.shadow.camera.far = this.isMobile ? 200 : 280;
+    const d = this.isMobile ? 38 : 54;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0005;
-    sun.shadow.normalBias = 0.025;
+    sun.shadow.bias = -0.0006;
+    sun.shadow.normalBias = 0.03;
     this.scene.add(sun);
     this.scene.add(sun.target);
     this.sunLight = sun;
@@ -1337,8 +1345,11 @@ export class DrivingEngine {
       );
       this.camera.lookAt(_lookAt);
       const targetFov = this.camSettings.fov + Math.min(12, speedKmh * 0.045);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
-      this.camera.updateProjectionMatrix();
+      const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
+      if (Math.abs(nextFov - this.camera.fov) > 0.04) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
       return;
     }
 
@@ -1357,8 +1368,11 @@ export class DrivingEngine {
       );
       this.camera.lookAt(_lookAt);
       const targetFov = this.camSettings.fov + Math.min(14, speedKmh * 0.055);
-      this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
-      this.camera.updateProjectionMatrix();
+      const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 6, dt);
+      if (Math.abs(nextFov - this.camera.fov) > 0.04) {
+        this.camera.fov = nextFov;
+        this.camera.updateProjectionMatrix();
+      }
       return;
     }
 
@@ -1390,8 +1404,11 @@ export class DrivingEngine {
 
     // Subtle speed FOV widening for exhilarating sense of speed
     const targetFov = this.camSettings.fov + Math.min(16, speedKmh * 0.055);
-    this.camera.fov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5, dt);
-    this.camera.updateProjectionMatrix();
+    const nextFov = THREE.MathUtils.damp(this.camera.fov, targetFov, 5, dt);
+    if (Math.abs(nextFov - this.camera.fov) > 0.04) {
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
   }
 
   private updateParkingChallenge(dt: number): void {
@@ -1796,7 +1813,8 @@ export class DrivingEngine {
     this.renderer.render(this.scene, this.camera);
 
     this.hudEmitAccum += dt;
-    if (this.hudEmitAccum >= 0.05) {
+    const hudInterval = this.isMobile ? 0.1 : 0.066;
+    if (this.hudEmitAccum >= hudInterval) {
       this.hudEmitAccum = 0;
       this.emitHud();
     }
