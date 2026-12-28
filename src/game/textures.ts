@@ -18,6 +18,7 @@ export interface ProceduralTexturePack {
   jeskoGaugeMap: THREE.CanvasTexture;
   rx8GaugeMap: THREE.CanvasTexture;
   createTiledAsphalt: (worldW: number, worldL: number) => THREE.CanvasTexture;
+  createTiledRoughness: (worldW: number, worldL: number) => THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -50,25 +51,25 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const aniso = Math.min(8, Math.max(1, maxAnisotropy));
   const extraTex: THREE.CanvasTexture[] = [];
 
-  // 1. Crisp seamless asphalt base tile (world-space repeated per road!)
+  // 1. Rain-dampened dark asphalt aggregate base tile (world-space repeated per road!)
   const [asphC, asphCtx] = makeCanvas(512, 512);
-  asphCtx.fillStyle = '#2d3138';
+  asphCtx.fillStyle = '#23262c';
   asphCtx.fillRect(0, 0, 512, 512);
-  for (let i = 0; i < 48000; i++) {
+  for (let i = 0; i < 42000; i++) {
     const x = Math.random() * 512;
     const y = Math.random() * 512;
-    const v = 34 + Math.floor(Math.random() * 48);
-    asphCtx.fillStyle = `rgb(${v},${v + 1},${v + 4})`;
+    const v = 24 + Math.floor(Math.random() * 44);
+    asphCtx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
     asphCtx.fillRect(x, y, Math.random() < 0.8 ? 2 : 3, Math.random() < 0.8 ? 2 : 3);
   }
-  // Micro dark bitumen patches
-  for (let i = 0; i < 90; i++) {
+  // Darker soaked tire wear & rain patches for authentic road variation
+  for (let i = 0; i < 85; i++) {
     const rx = Math.random() * 512;
     const ry = Math.random() * 512;
-    const rr = 14 + Math.random() * 34;
+    const rr = 18 + Math.random() * 54;
     const g = asphCtx.createRadialGradient(rx, ry, 2, rx, ry, rr);
-    g.addColorStop(0, 'rgba(20, 22, 26, 0.2)');
-    g.addColorStop(1, 'rgba(20, 22, 26, 0)');
+    g.addColorStop(0, 'rgba(10, 14, 19, 0.34)');
+    g.addColorStop(1, 'rgba(10, 14, 19, 0)');
     asphCtx.fillStyle = g;
     asphCtx.beginPath();
     asphCtx.arc(rx, ry, rr, 0, Math.PI * 2);
@@ -88,16 +89,58 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     return t;
   };
 
-  // 2. Asphalt roughness map
-  const [asphRC, asphRCtx] = makeCanvas(256, 256);
-  asphRCtx.fillStyle = '#cfcfcf';
-  asphRCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 16000; i++) {
-    const v = 160 + Math.floor(Math.random() * 82);
+  // 2. Wet asphalt + organic standing-water MIRROR PUDDLE roughness map
+  //    Bright values = damp gritty tarmac (~0.72 roughness)
+  //    Near-black puddles = mirror-like rainwater (~0.04 roughness reflecting the sky & mist!)
+  const [asphRC, asphRCtx] = makeCanvas(512, 512);
+  asphRCtx.fillStyle = '#b4b4b4';
+  asphRCtx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 18000; i++) {
+    const v = 148 + Math.floor(Math.random() * 68);
     asphRCtx.fillStyle = `rgb(${v},${v},${v})`;
-    asphRCtx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+    asphRCtx.fillRect(Math.random() * 512, Math.random() * 512, 2, 2);
   }
-  const asphaltRoughness = configureTex(asphRC, false, aniso, 4, 4);
+  // Sculpt natural elongated rain puddles across the road surface
+  for (let i = 0; i < 18; i++) {
+    const px = Math.random() * 512;
+    const py = Math.random() * 512;
+    const rx = 32 + Math.random() * 78;
+    const ry = 20 + Math.random() * 48;
+    const ang = (Math.random() - 0.5) * 0.9;
+    // Draw wrapped copies so tile seams disappear cleanly
+    for (const ox of [-512, 0, 512]) {
+      for (const oy of [-512, 0, 512]) {
+        if (px + ox < -rx * 1.4 || px + ox > 512 + rx * 1.4 || py + oy < -ry * 1.4 || py + oy > 512 + ry * 1.4) continue;
+        asphRCtx.save();
+        asphRCtx.translate(px + ox, py + oy);
+        asphRCtx.rotate(ang);
+        asphRCtx.scale(1, ry / rx);
+        const pg = asphRCtx.createRadialGradient(0, 0, rx * 0.1, 0, 0, rx);
+        pg.addColorStop(0.0, 'rgba(10, 10, 10, 0.96)');
+        pg.addColorStop(0.55, 'rgba(18, 18, 18, 0.9)');
+        pg.addColorStop(0.8, 'rgba(72, 72, 72, 0.45)');
+        pg.addColorStop(1.0, 'rgba(180, 180, 180, 0)');
+        asphRCtx.fillStyle = pg;
+        asphRCtx.beginPath();
+        asphRCtx.arc(0, 0, rx, 0, Math.PI * 2);
+        asphRCtx.fill();
+        asphRCtx.restore();
+      }
+    }
+  }
+  const asphaltRoughness = configureTex(asphRC, false, aniso, 1, 1);
+
+  const createTiledRoughness = (worldW: number, worldL: number): THREE.CanvasTexture => {
+    const t = asphaltRoughness.clone();
+    t.colorSpace = THREE.NoColorSpace;
+    t.anisotropy = aniso;
+    t.wrapS = THREE.RepeatWrapping;
+    t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(Math.max(1, worldW / 24), Math.max(1, worldL / 24));
+    t.needsUpdate = true;
+    extraTex.push(t);
+    return t;
+  };
 
   // 3. Parking lot slightly lighter weathered tarmac
   const [parkC, parkCtx] = makeCanvas(512, 512);
@@ -156,18 +199,31 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const sidewalkMap = configureTex(swC, true, aniso, 6, 4);
 
-  // 6. Rich sunlit Mediterranean lawn & dry coastal grass
+  // 6. Moody damp Pacific-Northwest mossy olive grass & wet gravel patches
   const [grC, grCtx] = makeCanvas(512, 512);
-  grCtx.fillStyle = '#4f7139';
+  grCtx.fillStyle = '#4e5543';
   grCtx.fillRect(0, 0, 512, 512);
   for (let i = 0; i < 32000; i++) {
-    const r = 64 + Math.floor(Math.random() * 44);
-    const g = 96 + Math.floor(Math.random() * 46);
-    const b = 42 + Math.floor(Math.random() * 26);
+    const pick = Math.random();
+    const r = pick < 0.35 ? 102 + Math.floor(Math.random() * 34) : 56 + Math.floor(Math.random() * 38);
+    const g = pick < 0.35 ? 100 + Math.floor(Math.random() * 28) : 64 + Math.floor(Math.random() * 36);
+    const b = pick < 0.35 ? 72 + Math.floor(Math.random() * 22) : 44 + Math.floor(Math.random() * 26);
     grCtx.fillStyle = `rgb(${r},${g},${b})`;
     grCtx.fillRect(Math.random() * 512, Math.random() * 512, 3, 4);
   }
-  const grassMap = configureTex(grC, true, aniso, 52, 52);
+  for (let i = 0; i < 55; i++) {
+    const rx = Math.random() * 512;
+    const ry = Math.random() * 512;
+    const rr = 16 + Math.random() * 48;
+    const gg = grCtx.createRadialGradient(rx, ry, 2, rx, ry, rr);
+    gg.addColorStop(0, 'rgba(64, 68, 62, 0.34)');
+    gg.addColorStop(1, 'rgba(64, 68, 62, 0)');
+    grCtx.fillStyle = gg;
+    grCtx.beginPath();
+    grCtx.arc(rx, ry, rr, 0, Math.PI * 2);
+    grCtx.fill();
+  }
+  const grassMap = configureTex(grC, true, aniso, 56, 56);
 
   // 7. Fine twill carbon fiber weave (Jesko splitter, hood vent, wing, diffuser, roof spine)
   const [cbC, cbCtx] = makeCanvas(128, 128);
@@ -283,44 +339,41 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   garageSignMap.wrapS = THREE.ClampToEdgeWrapping;
   garageSignMap.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 12. Dramatic Golden-Hour Sunset Coastal Sky Dome (also drives PMREM car reflections!)
+  // 12. Luminous Misty Overcast Mountain Sky Dome (drives razor-sharp liquid-gloss PMREM car & puddle reflections!)
   const [skyC, skyCtx] = makeCanvas(1024, 512);
   const sg = skyCtx.createLinearGradient(0, 0, 0, 512);
-  sg.addColorStop(0.0, '#0f2448');   // deep cobalt zenith
-  sg.addColorStop(0.22, '#224c8a');  // rich azure upper sky
-  sg.addColorStop(0.38, '#5a82b5');  // cool slate blue
-  sg.addColorStop(0.455, '#d4947a'); // warm coral dusk
-  sg.addColorStop(0.495, '#ffb978'); // blazing golden-amber horizon
-  sg.addColorStop(0.515, '#ffd7a0'); // molten sunset core
-  sg.addColorStop(0.545, '#9d7463'); // hazy distant coastal ridge tone
-  sg.addColorStop(0.68, '#2c303a');  // dark asphalt bounce underside
-  sg.addColorStop(1.0, '#181a20');
+  sg.addColorStop(0.0, '#7a8a9b');    // cool misty slate zenith
+  sg.addColorStop(0.22, '#a7b6c4');   // overcast silver-blue sky
+  sg.addColorStop(0.38, '#d5dee6');   // bright cloudy diffuse glow
+  sg.addColorStop(0.46, '#eef3f7');   // crisp white misty sky band (creates sharp mirror highlights on car paint!)
+  sg.addColorStop(0.505, '#f6f8fa');  // luminous fog core along horizon
+  sg.addColorStop(0.535, '#8f9aa3');  // foggy pine ridge silhouette reflection band
+  sg.addColorStop(0.62, '#3d454a');   // damp wet road bounce shadow contrast
+  sg.addColorStop(1.0, '#1e2226');    // dark ground reflection underside
   skyCtx.fillStyle = sg;
   skyCtx.fillRect(0, 0, 1024, 512);
 
-  // Blazing golden-hour sun orb + wide atmospheric scattering flare
-  const sunX = 720;
-  const sunY = 236;
-  const sunGrad = skyCtx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 210);
-  sunGrad.addColorStop(0.0, 'rgba(255, 253, 240, 1)');
-  sunGrad.addColorStop(0.06, 'rgba(255, 232, 165, 0.98)');
-  sunGrad.addColorStop(0.18, 'rgba(255, 168, 86, 0.56)');
-  sunGrad.addColorStop(0.42, 'rgba(244, 114, 72, 0.18)');
-  sunGrad.addColorStop(1.0, 'rgba(244, 114, 72, 0)');
+  // Bright diffused sun break peeking through misty mountain clouds
+  const sunX = 680;
+  const sunY = 205;
+  const sunGrad = skyCtx.createRadialGradient(sunX, sunY, 16, sunX, sunY, 260);
+  sunGrad.addColorStop(0.0, 'rgba(255, 255, 255, 0.98)');
+  sunGrad.addColorStop(0.22, 'rgba(244, 248, 252, 0.65)');
+  sunGrad.addColorStop(0.58, 'rgba(210, 222, 232, 0.2)');
+  sunGrad.addColorStop(1.0, 'rgba(210, 222, 232, 0)');
   skyCtx.fillStyle = sunGrad;
   skyCtx.fillRect(0, 0, 1024, 512);
 
-  // Dramatic backlit sunset cirrus cloud streaks
-  for (let i = 0; i < 58; i++) {
+  // Layered misty overcast stratus cloud wisps
+  for (let i = 0; i < 64; i++) {
     const cx = Math.random() * 1024;
-    const cy = 110 + Math.random() * 128;
-    const cw = 65 + Math.random() * 165;
-    const ch = 6 + Math.random() * 18;
-    const nearSun = Math.abs(cx - sunX) < 220;
-    const cg = skyCtx.createRadialGradient(cx, cy, 3, cx, cy, cw);
-    cg.addColorStop(0, nearSun ? 'rgba(255, 218, 155, 0.65)' : 'rgba(240, 184, 158, 0.32)');
-    cg.addColorStop(0.55, nearSun ? 'rgba(245, 130, 88, 0.25)' : 'rgba(130, 125, 160, 0.14)');
-    cg.addColorStop(1, 'rgba(255, 160, 110, 0)');
+    const cy = 65 + Math.random() * 165;
+    const cw = 85 + Math.random() * 210;
+    const ch = 12 + Math.random() * 34;
+    const bright = Math.random() > 0.4;
+    const cg = skyCtx.createRadialGradient(cx, cy, 4, cx, cy, cw);
+    cg.addColorStop(0, bright ? 'rgba(248, 251, 255, 0.5)' : 'rgba(116, 129, 142, 0.28)');
+    cg.addColorStop(1, 'rgba(200, 210, 220, 0)');
     skyCtx.save();
     skyCtx.translate(cx, cy);
     skyCtx.scale(1, ch / cw);
@@ -434,6 +487,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     jeskoGaugeMap,
     rx8GaugeMap,
     createTiledAsphalt,
+    createTiledRoughness,
     dispose: () => {
       all.forEach((t) => t.dispose());
       extraTex.forEach((t) => t.dispose());

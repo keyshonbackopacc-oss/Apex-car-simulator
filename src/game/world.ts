@@ -49,12 +49,13 @@ function buildMountainRidgeRing(): THREE.Mesh {
       const z = Math.sin(angle) * rad;
       positions.push(x, peakH - 2, z);
 
-      // Warm golden-hour sage/terracotta/slate mountain shading
+      // Realistic damp slate granite cliffs fading into misty evergreen base
       const hNorm = Math.min(1, peakH / 76);
+      const rockTone = 0.25 + hNorm * 0.24;
       col.setRGB(
-        0.26 + hNorm * 0.28,
-        0.28 + hNorm * 0.16,
-        0.24 + hNorm * 0.18,
+        rockTone * 0.94,
+        rockTone * 0.98,
+        rockTone * 1.03,
       );
       colors.push(col.r, col.g, col.b);
     }
@@ -84,36 +85,6 @@ function buildMountainRidgeRing(): THREE.Mesh {
   return new THREE.Mesh(geo, mat);
 }
 
-/**
- * Creates a realistic arched palm frond blade geometry for InstancedMesh crowns.
- */
-function buildPalmFrondGeometry(): THREE.BufferGeometry {
-  const segs = 7;
-  const positions: number[] = [];
-  const indices: number[] = [];
-  for (let i = 0; i <= segs; i++) {
-    const t = i / segs;
-    const z = t * 4.4;
-    const y = Math.sin(t * Math.PI * 0.85) * 0.95 - t * t * 1.65;
-    const halfW = Math.sin(t * Math.PI) * 0.52 * (1 - t * 0.35);
-    positions.push(-halfW, y, z);
-    positions.push(0, y + 0.14 * (1 - t * 0.5), z);
-    positions.push(halfW, y, z);
-  }
-  for (let i = 0; i < segs; i++) {
-    const row = i * 3;
-    indices.push(row, row + 3, row + 1);
-    indices.push(row + 1, row + 3, row + 4);
-    indices.push(row + 1, row + 4, row + 2);
-    indices.push(row + 2, row + 4, row + 5);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
-}
-
 export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack): WorldHandles {
   const colliders: WorldBoxCollider[] = [];
   const ramps: WorldRamp[] = [];
@@ -128,39 +99,39 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
   const skyDome = new THREE.Mesh(skyGeo, skyMat);
   scene.add(skyDome);
 
-  // 2. Coastal Ground Plane
+  // 2. Damp Mossy Mountain Ground Plane
   const groundGeo = new THREE.PlaneGeometry(1100, 1100);
   groundGeo.rotateX(-Math.PI / 2);
   const ground = new THREE.Mesh(
     groundGeo,
     new THREE.MeshStandardMaterial({
       map: textures.grassMap,
-      roughness: 0.95,
-      metalness: 0.02,
-      color: 0xbda98d, // slightly warm golden-hour tint
+      roughness: 0.88,
+      metalness: 0.08,
+      color: 0xaab0a2, // cool damp misty moss tint
     }),
   );
   ground.position.y = 0;
   ground.receiveShadow = true;
   scene.add(ground);
 
-  // 3. Glossy Reflective Sunset Ocean (East horizon)
+  // 3. Misty Silver-Slate Reflective Lake / Coast Water (East horizon)
   const oceanGeo = new THREE.PlaneGeometry(760, 1200, 1, 1);
   oceanGeo.rotateX(-Math.PI / 2);
   const oceanMat = new THREE.MeshStandardMaterial({
-    color: 0x0c4a6e,
-    roughness: 0.12,
-    metalness: 0.55,
-    envMapIntensity: 1.5,
+    color: 0x3a4d5c,
+    roughness: 0.08,
+    metalness: 0.62,
+    envMapIntensity: 1.75,
   });
   const oceanMesh = new THREE.Mesh(oceanGeo, oceanMat);
   oceanMesh.position.set(550, -0.35, 0);
   scene.add(oceanMesh);
 
-  // Golden coastal beach seawall & promenade curb
+  // Damp slate gravel shoulder & seawall
   const beach = new THREE.Mesh(
     new THREE.BoxGeometry(28, 0.4, 780),
-    new THREE.MeshStandardMaterial({ color: 0xcab494, roughness: 0.92 }),
+    new THREE.MeshStandardMaterial({ color: 0x6f7476, roughness: 0.82, metalness: 0.1 }),
   );
   beach.position.set(174, -0.1, 0);
   beach.receiveShadow = true;
@@ -217,9 +188,10 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
           ? parkingMat
           : new THREE.MeshStandardMaterial({
               map: textures.createTiledAsphalt(seg.width, seg.length),
-              roughness: 0.38, // Sleek sunset sheen with fast PBR shader
-              metalness: 0.2,
-              envMapIntensity: 1.15,
+              roughnessMap: textures.createTiledRoughness(seg.width, seg.length),
+              roughness: 0.96, // scaled by puddle mask (0.04 mirror puddles vs 0.72 damp tarmac!)
+              metalness: 0.42,
+              envMapIntensity: 1.95,
             });
 
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(seg.width, thickness, seg.length), roadMat);
@@ -601,16 +573,16 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
   };
   setActiveParkingBay(0, 'approach');
 
-  // 10. REALISTIC ARCHED PALM TREES (Instanced trunks + 8 arched fronds per palm!)
+  // 10. REALISTIC PACIFIC-NORTHWEST CONIFER PINE TREES (layered instanced pines — even faster on phones than palm fronds!)
   const treePositions: [number, number][] = [];
-  for (let z = -120; z <= 120; z += 26) {
+  for (let z = -124; z <= 124; z += 24) {
     if (Math.abs(z) < 18) continue;
-    treePositions.push([-12.5, z], [12.5, z]);
+    treePositions.push([-12.8, z], [12.8, z]);
     treePositions.push([156, z]);
   }
-  for (let x = -120; x <= 120; x += 28) {
+  for (let x = -124; x <= 124; x += 26) {
     if (Math.abs(x) < 18) continue;
-    treePositions.push([x, -12.5], [x, 12.5]);
+    treePositions.push([x, -12.8], [x, 12.8]);
   }
   const filteredTrees = treePositions.filter(([tx, tz]) => {
     const inGaragePlaza = tx > -74 && tx < -22 && tz > -42 && tz < 6;
@@ -618,47 +590,46 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     return !inGaragePlaza && !inParking;
   });
 
-  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.34, 8.8, 9);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b5139, roughness: 0.94 });
+  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.36, 9.6, 7);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b332c, roughness: 0.94 });
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, filteredTrees.length);
   trunks.castShadow = true;
 
-  const frondsPerPalm = 8;
-  const frondGeo = buildPalmFrondGeometry();
-  const frondMat = new THREE.MeshStandardMaterial({
-    color: 0x2f6829,
-    roughness: 0.78,
-    side: THREE.DoubleSide,
+  // 3 stacked tapered evergreen needle tiers per pine (low poly, super crisp atmospheric silhouettes!)
+  const tiersPerPine = 3;
+  const pineTierGeo = new THREE.ConeGeometry(2.6, 4.4, 7);
+  const pineMat = new THREE.MeshStandardMaterial({
+    color: 0xffffff,
+    roughness: 0.92,
+    metalness: 0.04,
   });
-  const fronds = new THREE.InstancedMesh(frondGeo, frondMat, filteredTrees.length * frondsPerPalm);
+  const fronds = new THREE.InstancedMesh(pineTierGeo, pineMat, filteredTrees.length * tiersPerPine);
   fronds.castShadow = true;
 
   const dummy = new THREE.Object3D();
   const tint = new THREE.Color();
   let fIdx = 0;
   filteredTrees.forEach(([tx, tz], i) => {
-    const scale = 0.85 + ((i * 37) % 30) / 100;
-    const leanX = (((i * 19) % 10) - 5) * 0.015;
-    const leanZ = (((i * 13) % 10) - 5) * 0.015;
-    dummy.position.set(tx, 4.4 * scale, tz);
+    const scale = 0.88 + ((i * 37) % 42) / 100;
+    const leanX = (((i * 19) % 10) - 5) * 0.008;
+    const leanZ = (((i * 13) % 10) - 5) * 0.008;
+    dummy.position.set(tx, 4.8 * scale, tz);
     dummy.rotation.set(leanX, i * 1.1, leanZ);
     dummy.scale.set(scale, scale, scale);
     dummy.updateMatrix();
     trunks.setMatrixAt(i, dummy.matrix);
 
-    const topX = tx + Math.sin(leanZ) * -4.2 * scale;
-    const topZ = tz + Math.sin(leanX) * 4.2 * scale;
-    const topY = 8.6 * scale;
-    for (let f = 0; f < frondsPerPalm; f++) {
-      const yaw = (f / frondsPerPalm) * Math.PI * 2 + i * 0.35;
-      const pitch = -0.14 + (f % 2) * 0.22;
-      dummy.position.set(topX, topY, topZ);
-      dummy.rotation.set(pitch, yaw, 0);
-      const fs = scale * (0.9 + (f % 3) * 0.09);
-      dummy.scale.set(fs, fs, fs);
+    for (let t = 0; t < tiersPerPine; t++) {
+      const tierY = (4.6 + t * 2.5) * scale;
+      const tierW = scale * (1.05 - t * 0.24);
+      const tierH = scale * (0.95 + t * 0.08);
+      dummy.position.set(tx, tierY, tz);
+      dummy.rotation.set(leanX, i * 1.3 + t * 0.8, leanZ);
+      dummy.scale.set(tierW, tierH, tierW);
       dummy.updateMatrix();
       fronds.setMatrixAt(fIdx, dummy.matrix);
-      tint.setHSL(0.27 + ((f * 7 + i * 3) % 6) * 0.008, 0.42, 0.3 + ((f % 3) * 0.04));
+      // Cool dark misty evergreen spruce/pine tones
+      tint.setHSL(0.32 + ((i * 3 + t) % 5) * 0.01, 0.24, 0.16 + t * 0.035 + ((i * 7) % 4) * 0.012);
       fronds.setColorAt(fIdx, tint);
       fIdx++;
     }

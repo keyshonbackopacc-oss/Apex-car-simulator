@@ -296,12 +296,12 @@ export function buildJesko(textures: ProceduralTexturePack): CarRig {
 
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(spec.defaultPaint),
-    metalness: 0.38,
-    roughness: 0.13,
+    metalness: 0.56,
+    roughness: 0.09,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.04,
+    clearcoatRoughness: 0.025,
     reflectivity: 1.0,
-    envMapIntensity: 1.25,
+    envMapIntensity: 1.85,
   });
   const carbonMat = new THREE.MeshPhysicalMaterial({
     map: textures.carbonMap,
@@ -654,11 +654,11 @@ export function buildRx8(textures: ProceduralTexturePack): CarRig {
 
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(spec.defaultPaint),
-    metalness: 0.68,
-    roughness: 0.16,
+    metalness: 0.72,
+    roughness: 0.1,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.05,
-    envMapIntensity: 1.25,
+    clearcoatRoughness: 0.03,
+    envMapIntensity: 1.85,
   });
   const trimMat = new THREE.MeshStandardMaterial({ color: 0x16191f, roughness: 0.62, metalness: 0.28 });
   const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.96, roughness: 0.14 });

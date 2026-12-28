@@ -250,7 +250,7 @@ export class DrivingEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMappingExposure = 1.08;
     const maxDpr = this.isSoftwareGl ? 1 : this.isMobile ? 1.0 : Math.min(window.devicePixelRatio, 1.75);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
@@ -258,10 +258,10 @@ export class DrivingEngine {
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     container.appendChild(this.renderer.domElement);
 
-    // Scene & Asphalt 8 Sunset Horizon Fog
+    // Scene & Crisp Misty Overcast Mountain Fog
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x9a89a2);
-    this.scene.fog = new THREE.FogExp2(0xe2b494, 0.0023);
+    this.scene.background = new THREE.Color(0xcfd8e0);
+    this.scene.fog = new THREE.FogExp2(0xd2dbe3, 0.0034);
 
     // Procedural PBR textures FIRST so we can bake the sunset sky dome into PMREM car reflections!
     const rawAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -276,13 +276,13 @@ export class DrivingEngine {
     const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
     this.camera = new THREE.PerspectiveCamera(68, aspect, 0.2, this.isMobile ? 650 : 950);
 
-    // Dramatic Asphalt 8 Golden-Hour Sunset lighting rig (warm amber key + cool twilight cobalt sky fill)
-    const hemi = new THREE.HemisphereLight(0x7aaee8, 0x5c4636, 0.95);
+    // Overcast bright Pacific-Northwest lighting rig (crisp sky sheen across glossy paint & wet puddles)
+    const hemi = new THREE.HemisphereLight(0xeef3f8, 0x3b423f, 1.38);
     hemi.position.set(0, 120, 0);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffcf94, 3.05);
-    sun.position.set(88, 38, 42);
+    const sun = new THREE.DirectionalLight(0xf6f9fc, 2.35);
+    sun.position.set(82, 54, 48);
     sun.castShadow = !this.isSoftwareGl;
     const shadowSize = this.isMobile ? 1024 : 1536;
     sun.shadow.mapSize.set(shadowSize, shadowSize);
@@ -299,9 +299,9 @@ export class DrivingEngine {
     this.scene.add(sun.target);
     this.sunLight = sun;
 
-    // Cool cobalt backlight rim to sculpt the Farazo 910 & TrizenR silhouettes!
-    const rimLight = new THREE.DirectionalLight(0x60a5fa, 1.05);
-    rimLight.position.set(-75, 34, -85);
+    // Cool silver-blue backlight rim to carve wet clearcoat silhouettes!
+    const rimLight = new THREE.DirectionalLight(0xc8dcf0, 1.15);
+    rimLight.position.set(-75, 40, -85);
     this.scene.add(rimLight);
 
     this.world = buildWorld(this.scene, this.textures);
