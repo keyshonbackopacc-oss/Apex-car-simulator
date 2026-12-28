@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Apex Drive Simulator">
+  <rect width="128" height="128" rx="28" fill="#020817"/>
+  <path d="M64 26 L98 88 L82 88 L64 53 L46 88 L30 88 Z" fill="#f8fafc"/>
+  <path d="M64 60 L92 102 L77 102 L64 81 L51 102 L36 102 Z" fill="#f59e0b"/>
+</svg>
