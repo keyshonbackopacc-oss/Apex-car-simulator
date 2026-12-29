@@ -291,10 +291,10 @@ export class DrivingEngine {
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     container.appendChild(this.renderer.domElement);
 
-    // Scene & Crisp Misty Overcast Mountain Fog
+    // Scene & Crisp Luminous Misty Overcast Mountain Fog
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xcfd8e0);
-    this.scene.fog = new THREE.FogExp2(0xd2dbe3, 0.0034);
+    this.scene.background = new THREE.Color(0xdbe2e8);
+    this.scene.fog = new THREE.FogExp2(0xdbe2e8, 0.0036);
 
     // Procedural PBR textures FIRST so we can bake the sunset sky dome into PMREM car reflections!
     const rawAniso = this.renderer.capabilities.getMaxAnisotropy();
@@ -820,14 +820,25 @@ export class DrivingEngine {
     if (nightFactor > 0.2) _cOcean.lerp(_cBulb.setHex(0x0f1a2c), nightFactor * 0.8);
     this.world.oceanMat.color.copy(_cOcean);
 
-    const roadReflect = 1.35 + wRain * 1.15 + wOvercast * 0.45 - wSun * 0.45;
-    const roadMetal = 0.24 + wRain * 0.3 + wOvercast * 0.14;
+    const roadReflect = 1.65 + wRain * 1.15 + wOvercast * 0.55 - wSun * 0.45;
+    const roadMetal = 0.28 + wRain * 0.34 + wOvercast * 0.16;
     for (let i = 0; i < this.world.roadMats.length; i++) {
       const rm = this.world.roadMats[i];
       rm.envMapIntensity = roadReflect;
       rm.metalness = roadMetal;
       rm.color.setHex(0xffffff).lerp(_cBulb.setHex(0xd8e2ec), wSnow * 0.32);
     }
+
+    // Dedicated roadside mirror puddles gleam sharpest in Cloudy / Rain, dry back gently in clear Sun
+    const puddleWet = THREE.MathUtils.clamp(0.45 + wOvercast * 0.5 + wRain * 0.4 - wSun * 0.65, 0.0, 0.92);
+    this.world.puddleMat.opacity = puddleWet * (1 - wSnow * 0.45);
+    this.world.puddleMat.envMapIntensity = 2.0 + wRain * 0.8 + wOvercast * 0.35;
+    this.world.puddleMat.color.copy(_cFog).lerp(_cBulb.setHex(0xffffff), 0.32);
+
+    // Low-lying morning mist banks swell in Cloudy/Rain/Snow & shift color with sunset/night
+    const mistAlpha = THREE.MathUtils.clamp(0.18 + wOvercast * 0.28 + wRain * 0.18 + wSnow * 0.2 - wSun * 0.18, 0.04, 0.58);
+    this.world.mistMat.opacity = mistAlpha * (0.35 + dayFactor * 0.65);
+    this.world.mistMat.color.copy(_cFog).lerp(_cBulb.setHex(0xf8fbff), 0.25);
 
     // Streetlamps glow bright warm amber at dusk/night!
     if (nightFactor > 0.35 || sunsetFactor > 0.35 || wRain > 0.45) {

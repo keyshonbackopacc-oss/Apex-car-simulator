@@ -27,6 +27,7 @@ import {
 import { GarageModal } from './components/GarageModal';
 import { GearShifter } from './components/GearShifter';
 import { LegalModal } from './components/LegalModal';
+import { LoadingScreen } from './components/LoadingScreen';
 import { Minimap } from './components/Minimap';
 import { MonetizationModal } from './components/MonetizationModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -147,6 +148,7 @@ export default function App() {
 
   const initialPrefs = useRef(loadPrefs());
   const [hud, setHud] = useState<HudState>(INITIAL_HUD);
+  const [showLoading, setShowLoading] = useState(true);
   const [garageOpen, setGarageOpen] = useState(false);
   const [socialOpen, setSocialOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
@@ -545,6 +547,11 @@ export default function App() {
     <div className="relative w-screen h-screen overflow-hidden bg-slate-950 text-white">
       {/* Dedicated WebGL Mount Container */}
       <div ref={mountRef} className="fixed inset-0 w-full h-full" />
+
+      {/* 15-Second Tribute Loading Screen */}
+      {showLoading && (
+        <LoadingScreen durationSec={15} onFinish={() => setShowLoading(false)} />
+      )}
 
       {/* Strictly Landscape Orientation Lock Notice on narrow portrait screens */}
       <div className="portrait-lock-overlay fixed inset-0 z-[100] hidden flex-col items-center justify-center bg-slate-950 px-8 text-center">

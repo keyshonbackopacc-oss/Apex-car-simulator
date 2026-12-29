@@ -20,6 +20,8 @@ export interface WorldHandles {
   roadMats: THREE.MeshStandardMaterial[];
   pineMat: THREE.MeshStandardMaterial;
   bulbMat: THREE.MeshBasicMaterial;
+  puddleMat: THREE.MeshStandardMaterial;
+  mistMat: THREE.MeshBasicMaterial;
   parkingGuideGroup: THREE.Group;
   parkingCornerMat: THREE.MeshBasicMaterial;
   setActiveParkingBay: (bayIndex: number, status: 'approach' | 'aligning' | 'parked') => void;
@@ -49,19 +51,22 @@ function buildMountainRidgeRing(): THREE.Mesh {
       const noise3 = Math.cos(angle * 23.0 - 0.8) * 0.5 + 0.5;
       const ridgeEnv = Math.sin(t * Math.PI); // 0 at edges, 1 at crest
       const endFade = Math.sin((i / segs) * Math.PI); // taper down cleanly into ocean coastline
-      const peakH = (28 + noise1 * 48 + noise2 * 22 + noise3 * 12) * ridgeEnv * Math.pow(endFade, 0.45);
-      const rad = radiusBase + (noise2 - 0.5) * 32;
+      // Dramatic layered rocky cliff bluffs & coastal crags
+      const cliffStep = Math.pow(noise1, 0.72);
+      const peakH = (36 + cliffStep * 68 + noise2 * 26 + noise3 * 16) * ridgeEnv * Math.pow(endFade, 0.42);
+      const rad = radiusBase + (noise2 - 0.5) * 34;
       const x = Math.cos(angle) * rad;
       const z = Math.sin(angle) * rad;
       positions.push(x, peakH - 2, z);
 
-      // Realistic damp slate granite cliffs fading into misty evergreen base
-      const hNorm = Math.min(1, peakH / 76);
-      const rockTone = 0.25 + hNorm * 0.24;
+      // Cool damp slate granite cliff faces rising into pale misty upper crests
+      const hNorm = Math.min(1, peakH / 98);
+      const rockTone = 0.21 + hNorm * 0.34 + (noise3 - 0.5) * 0.06;
+      const mossMix = Math.max(0, 1 - hNorm * 2.2) * 0.14;
       col.setRGB(
-        rockTone * 0.94,
-        rockTone * 0.98,
-        rockTone * 1.03,
+        rockTone * 0.92 + mossMix * 0.12,
+        rockTone * 0.97 + mossMix * 0.18,
+        rockTone * 1.04 + mossMix * 0.06,
       );
       colors.push(col.r, col.g, col.b);
     }
@@ -158,7 +163,7 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     polygonOffsetFactor: -3,
     polygonOffsetUnits: -3,
   });
-  const curbMat = new THREE.MeshStandardMaterial({ color: 0x8b8680, roughness: 0.85 });
+  const curbMat = new THREE.MeshStandardMaterial({ color: 0x5c6062, roughness: 0.68, metalness: 0.16 });
 
   const plazaMat = new THREE.MeshStandardMaterial({
     map: textures.sidewalkMap,
@@ -195,9 +200,9 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
           : new THREE.MeshStandardMaterial({
               map: textures.createTiledAsphalt(seg.width, seg.length),
               roughnessMap: textures.createTiledRoughness(seg.width, seg.length),
-              roughness: 0.96, // scaled by puddle mask (0.04 mirror puddles vs 0.72 damp tarmac!)
-              metalness: 0.42,
-              envMapIntensity: 1.95,
+              roughness: 0.96, // scaled by puddle mask (0.02 mirror puddles vs 0.76 damp tarmac!)
+              metalness: 0.5,
+              envMapIntensity: 2.25,
             });
     if (seg.kind === 'road') {
       roadMats.push(roadMat);
@@ -208,12 +213,19 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     mesh.receiveShadow = true;
     scene.add(mesh);
 
-    // Subtle concrete raised edge curbs on main boulevards
+    // Wet gravel shoulder + concrete edge curb on main boulevards
     if (seg.kind === 'road' && segIdx < 6) {
       if (isHoriz) {
         for (const side of [-1, 1]) {
-          const c = new THREE.Mesh(new THREE.BoxGeometry(seg.width, 0.12, 0.6), curbMat);
-          c.position.set(seg.x, 0.06, seg.z + side * (seg.length / 2 + 0.3));
+          const c = new THREE.Mesh(new THREE.BoxGeometry(seg.width, 0.1, 1.45), curbMat);
+          c.position.set(seg.x, 0.045, seg.z + side * (seg.length / 2 + 0.72));
+          c.receiveShadow = true;
+          scene.add(c);
+        }
+      } else {
+        for (const side of [-1, 1]) {
+          const c = new THREE.Mesh(new THREE.BoxGeometry(1.45, 0.1, seg.length), curbMat);
+          c.position.set(seg.x + side * (seg.width / 2 + 0.72), 0.045, seg.z);
           c.receiveShadow = true;
           scene.add(c);
         }
@@ -263,6 +275,58 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
       }
     }
   });
+
+  // 5b. Dedicated Crisp Mirror-Like Roadside Rainwater Puddle Sheets
+  //     Zero extra render passes — uses high-contrast misty sky dome PMREM for sharp glass-water reflections!
+  const puddleMat = new THREE.MeshStandardMaterial({
+    color: 0xc8d4de,
+    roughness: 0.015,
+    metalness: 0.92,
+    envMapIntensity: 2.45,
+    transparent: true,
+    opacity: 0.8,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  const puddleDefs: [number, number, number, number, number][] = [
+    // Right near Free World spawn boulevard so reflections shine immediately on frame 1!
+    [-51.8, -1.5, 4.2, 11.5, 0.06],
+    [-44.2, -9.8, 3.6, 8.8, -0.1],
+    [-43.5, 2.5, 4.0, 9.6, 0.08],
+    [-34, 6.2, 11.0, 3.8, 0.04],
+    [-20, -6.5, 10.5, 3.6, -0.05],
+    [18, 6.4, 12.0, 3.9, 0.03],
+    [42, -6.3, 11.5, 3.8, -0.04],
+    [-75, -6.4, 12.5, 4.0, 0.05],
+    [-98, 6.1, 10.8, 3.6, -0.06],
+    [6.3, 38, 3.8, 12.0, 0.05],
+    [-6.2, -38, 3.9, 11.5, -0.04],
+    [6.2, -74, 3.7, 10.5, 0.04],
+    [129.5, -24, 4.2, 13.0, 0.05],
+    [139.8, 28, 4.0, 11.0, -0.05],
+    [-130, 32, 4.0, 12.5, 0.04],
+    [-139.5, -44, 4.2, 11.8, -0.05],
+    [-24, 139.5, 13.0, 4.2, 0.04],
+    [32, 130.5, 11.5, 3.9, -0.04],
+    [-34, -130.5, 12.5, 4.1, 0.05],
+    [28, -139.5, 12.0, 4.0, -0.04],
+  ];
+  const puddleGeo = new THREE.CircleGeometry(1, 20);
+  puddleGeo.rotateX(-Math.PI / 2);
+  const puddleInst = new THREE.InstancedMesh(puddleGeo, puddleMat, puddleDefs.length);
+  const pDummy = new THREE.Object3D();
+  puddleDefs.forEach(([px, pz, sx, sz, rot], idx) => {
+    pDummy.position.set(px, 0.086, pz);
+    pDummy.rotation.set(0, rot, 0);
+    pDummy.scale.set(sx * 0.5, 1, sz * 0.5);
+    pDummy.updateMatrix();
+    puddleInst.setMatrixAt(idx, pDummy.matrix);
+  });
+  puddleInst.instanceMatrix.needsUpdate = true;
+  puddleInst.computeBoundingSphere();
+  scene.add(puddleInst);
 
   // Central Asphalt 8 Roundabout Sculpture & Illuminated Curb Ring
   const rbBase = new THREE.Mesh(
@@ -599,14 +663,14 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     return !inGaragePlaza && !inParking;
   });
 
-  const trunkGeo = new THREE.CylinderGeometry(0.16, 0.36, 9.6, 7);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x3b332c, roughness: 0.94 });
+  const trunkGeo = new THREE.CylinderGeometry(0.14, 0.34, 13.2, 7);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x38322c, roughness: 0.94 });
   const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, filteredTrees.length);
   trunks.castShadow = true;
 
-  // 3 stacked tapered evergreen needle tiers per pine (low poly, super crisp atmospheric silhouettes!)
-  const tiersPerPine = 3;
-  const pineTierGeo = new THREE.ConeGeometry(2.6, 4.4, 7);
+  // 4 stacked slender Douglas-fir needle tiers per pine (matches tall Pacific-Northwest silhouette!)
+  const tiersPerPine = 4;
+  const pineTierGeo = new THREE.ConeGeometry(2.35, 3.8, 7);
   const pineMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.92,
@@ -619,26 +683,26 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
   const tint = new THREE.Color();
   let fIdx = 0;
   filteredTrees.forEach(([tx, tz], i) => {
-    const scale = 0.88 + ((i * 37) % 42) / 100;
+    const scale = 0.88 + ((i * 37) % 44) / 100;
     const leanX = (((i * 19) % 10) - 5) * 0.008;
     const leanZ = (((i * 13) % 10) - 5) * 0.008;
-    dummy.position.set(tx, 4.8 * scale, tz);
+    dummy.position.set(tx, 6.6 * scale, tz);
     dummy.rotation.set(leanX, i * 1.1, leanZ);
     dummy.scale.set(scale, scale, scale);
     dummy.updateMatrix();
     trunks.setMatrixAt(i, dummy.matrix);
 
     for (let t = 0; t < tiersPerPine; t++) {
-      const tierY = (4.6 + t * 2.5) * scale;
-      const tierW = scale * (1.05 - t * 0.24);
-      const tierH = scale * (0.95 + t * 0.08);
+      const tierY = (6.2 + t * 2.25) * scale;
+      const tierW = scale * (1.02 - t * 0.2);
+      const tierH = scale * (0.94 + t * 0.08);
       dummy.position.set(tx, tierY, tz);
-      dummy.rotation.set(leanX, i * 1.3 + t * 0.8, leanZ);
+      dummy.rotation.set(leanX, i * 1.3 + t * 0.85, leanZ);
       dummy.scale.set(tierW, tierH, tierW);
       dummy.updateMatrix();
       fronds.setMatrixAt(fIdx, dummy.matrix);
-      // Cool dark misty evergreen spruce/pine tones
-      tint.setHSL(0.32 + ((i * 3 + t) % 5) * 0.01, 0.24, 0.16 + t * 0.035 + ((i * 7) % 4) * 0.012);
+      // Muted dusty sage/olive evergreen needles (matches misty mountain reference!)
+      tint.setHSL(0.28 + ((i * 3 + t) % 5) * 0.012, 0.18, 0.18 + t * 0.032 + ((i * 7) % 4) * 0.01);
       fronds.setColorAt(fIdx, tint);
       fIdx++;
     }
@@ -649,6 +713,82 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
   trunks.computeBoundingSphere();
   fronds.computeBoundingSphere();
   scene.add(trunks, fronds);
+
+  // 10b. Low Roadside Scrub Bushes & Wild Sage Clusters (muted olive/straw tones)
+  const bushCoords: [number, number, number][] = [];
+  for (let i = 0; i < filteredTrees.length; i++) {
+    const [tx, tz] = filteredTrees[i];
+    bushCoords.push([tx + ((i % 2 === 0 ? 1 : -1) * 1.9), tz + (((i * 7) % 5) - 2) * 1.4, 0.75 + (i % 4) * 0.18]);
+    bushCoords.push([tx + (((i * 5) % 5) - 2) * 1.5, tz + ((i % 3 === 0 ? 1 : -1) * 2.1), 0.58 + (i % 3) * 0.16]);
+  }
+  const bushGeo = new THREE.DodecahedronGeometry(0.95, 0);
+  const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.94, metalness: 0.02 });
+  const bushes = new THREE.InstancedMesh(bushGeo, bushMat, bushCoords.length);
+  bushCoords.forEach(([bx, bz, bs], i) => {
+    dummy.position.set(bx, bs * 0.42, bz);
+    dummy.rotation.set(0, i * 1.7, 0);
+    dummy.scale.set(bs * 1.3, bs * 0.65, bs * 1.1);
+    dummy.updateMatrix();
+    bushes.setMatrixAt(i, dummy.matrix);
+    // Blend muted olive shrubs & pale straw-sage grass clumps
+    tint.setHSL(i % 3 === 0 ? 0.14 : 0.25, i % 3 === 0 ? 0.22 : 0.17, 0.24 + (i % 4) * 0.035);
+    bushes.setColorAt(i, tint);
+  });
+  bushes.instanceMatrix.needsUpdate = true;
+  if (bushes.instanceColor) bushes.instanceColor.needsUpdate = true;
+  bushes.computeBoundingSphere();
+  scene.add(bushes);
+
+  // 10c. Weathered Wooden Roadside Utility/Fence Posts fading into morning mist
+  const postCoords: [number, number][] = [];
+  for (let x = -118; x <= 118; x += 28) {
+    if (Math.abs(x) < 16) continue;
+    postCoords.push([x, 10.6], [x, -10.6]);
+  }
+  const fencePostGeo = new THREE.CylinderGeometry(0.08, 0.11, 2.2, 6);
+  const fencePostMat = new THREE.MeshStandardMaterial({ color: 0x3b3530, roughness: 0.92 });
+  const fencePosts = new THREE.InstancedMesh(fencePostGeo, fencePostMat, postCoords.length);
+  postCoords.forEach(([fx, fz], i) => {
+    dummy.position.set(fx, 1.05, fz);
+    dummy.rotation.set(0, 0, ((i % 5) - 2) * 0.015);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    fencePosts.setMatrixAt(i, dummy.matrix);
+  });
+  fencePosts.instanceMatrix.needsUpdate = true;
+  fencePosts.computeBoundingSphere();
+  scene.add(fencePosts);
+
+  // 10d. Low-Lying Luminous Morning Mist Cards hovering near distant pines & cliff bases
+  const mistMat = new THREE.MeshBasicMaterial({
+    map: textures.mistCardMap,
+    color: 0xeaf0f5,
+    transparent: true,
+    opacity: 0.42,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const mistGeo = new THREE.PlaneGeometry(110, 26);
+  const mistCoords: [number, number, number, number][] = [
+    [-165, 11, -135, 0.72],
+    [-120, 10, -185, 0.3],
+    [0, 12, -205, 0.0],
+    [130, 11, -175, -0.45],
+    [-195, 11, 10, Math.PI / 2],
+    [-180, 12, 130, 1.1],
+    [-90, 10, 195, 0.25],
+    [60, 11, 190, -0.32],
+    [-55, 8.5, 68, 0.15],
+    [72, 9.0, -52, -0.4],
+  ];
+  const mistGroup = new THREE.Group();
+  mistCoords.forEach(([mx, my, mz, ry]) => {
+    const m = new THREE.Mesh(mistGeo, mistMat);
+    m.position.set(mx, my, mz);
+    m.rotation.y = ry;
+    mistGroup.add(m);
+  });
+  scene.add(mistGroup);
 
   // 11. Sleek Glowing Streetlamps lining boulevards & parking lot
   const lampCoords: [number, number][] = [];
@@ -693,6 +833,8 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     roadMats,
     pineMat,
     bulbMat,
+    puddleMat,
+    mistMat,
     parkingGuideGroup,
     parkingCornerMat,
     setActiveParkingBay,

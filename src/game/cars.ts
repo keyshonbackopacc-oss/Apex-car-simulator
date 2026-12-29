@@ -296,31 +296,31 @@ export function buildJesko(textures: ProceduralTexturePack): CarRig {
 
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(spec.defaultPaint),
-    metalness: 0.56,
-    roughness: 0.09,
+    metalness: 0.72,
+    roughness: 0.06,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.025,
+    clearcoatRoughness: 0.016,
     reflectivity: 1.0,
-    envMapIntensity: 1.85,
+    envMapIntensity: 2.35,
   });
   const carbonMat = new THREE.MeshPhysicalMaterial({
     map: textures.carbonMap,
     color: 0xffffff,
-    metalness: 0.38,
-    roughness: 0.24,
-    clearcoat: 0.92,
-    clearcoatRoughness: 0.08,
-    envMapIntensity: 1.15,
+    metalness: 0.42,
+    roughness: 0.2,
+    clearcoat: 0.96,
+    clearcoatRoughness: 0.05,
+    envMapIntensity: 1.35,
   });
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0a1322,
-    metalness: 0.22,
-    roughness: 0.04,
+    color: 0x070e18,
+    metalness: 0.28,
+    roughness: 0.03,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.02,
+    clearcoatRoughness: 0.015,
     transparent: true,
-    opacity: 0.72,
-    envMapIntensity: 1.6,
+    opacity: 0.78,
+    envMapIntensity: 2.15,
     depthWrite: false,
   });
   const accentMat = new THREE.MeshPhysicalMaterial({
@@ -535,7 +535,12 @@ export function buildJesko(textures: ProceduralTexturePack): CarRig {
     bodyTilt.add(drl);
   }
 
-  // Signature rear Y-bar taillights + reverse strip
+  // Signature rear halo-ring + Y-bar taillights, brushed silver deck accent & yellow plate
+  const rearSilverMat = new THREE.MeshStandardMaterial({ color: 0xd8dfe6, metalness: 0.92, roughness: 0.16, envMapIntensity: 1.9 });
+  const deckTrim = new THREE.Mesh(new THREE.BoxGeometry(1.48, 0.055, 0.42), rearSilverMat);
+  deckTrim.position.set(0, 0.91, -1.94);
+  bodyTilt.add(deckTrim);
+
   for (const s of [-1, 1]) {
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.055, 0.055), brakeLightMat);
     tl.position.set(s * 0.56, 0.72, -2.29);
@@ -544,10 +549,22 @@ export function buildJesko(textures: ProceduralTexturePack): CarRig {
     tlY.position.set(s * 0.34, 0.78, -2.29);
     tlY.rotation.z = s * 0.45;
     bodyTilt.add(tlY);
+    // Crisp glowing twin rear brake ring halos
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.015, 8, 18), brakeLightMat);
+    ring.position.set(s * 0.62, 0.68, -2.305);
+    bodyTilt.add(ring);
   }
   const revStrip = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.035, 0.04), reverseLightMat);
   revStrip.position.set(0, 0.65, -2.3);
   bodyTilt.add(revStrip);
+
+  const jeskoPlate = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.56, 0.14),
+    new THREE.MeshBasicMaterial({ map: textures.jeskoPlateMap }),
+  );
+  jeskoPlate.position.set(0, 0.59, -2.315);
+  jeskoPlate.rotation.y = Math.PI;
+  bodyTilt.add(jeskoPlate);
 
   // Headlight beams
   const headlightSpots: THREE.SpotLight[] = [];
@@ -630,9 +647,10 @@ export function buildJesko(textures: ProceduralTexturePack): CarRig {
     driverExitLocal: new THREE.Vector3(1.65, 0, 0.05),
     applyPaint: (preset: PaintPreset) => {
       paintMat.color.set(preset.hex);
-      paintMat.metalness = preset.metalness;
-      paintMat.roughness = preset.roughness;
+      paintMat.metalness = Math.max(preset.metalness, 0.52);
+      paintMat.roughness = Math.min(preset.roughness, 0.1);
       paintMat.clearcoat = preset.clearcoat;
+      paintMat.clearcoatRoughness = 0.016;
     },
     setLights: (headlights: boolean, braking: boolean, reversing: boolean) => {
       headlightMat.emissiveIntensity = headlights ? 2.6 : 0.65;
@@ -654,22 +672,22 @@ export function buildRx8(textures: ProceduralTexturePack): CarRig {
 
   const paintMat = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color(spec.defaultPaint),
-    metalness: 0.72,
-    roughness: 0.1,
+    metalness: 0.74,
+    roughness: 0.07,
     clearcoat: 1.0,
-    clearcoatRoughness: 0.03,
-    envMapIntensity: 1.85,
+    clearcoatRoughness: 0.018,
+    envMapIntensity: 2.3,
   });
-  const trimMat = new THREE.MeshStandardMaterial({ color: 0x16191f, roughness: 0.62, metalness: 0.28 });
+  const trimMat = new THREE.MeshStandardMaterial({ color: 0x16191f, roughness: 0.58, metalness: 0.32 });
   const chromeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.96, roughness: 0.14 });
   const glassMat = new THREE.MeshPhysicalMaterial({
-    color: 0x0e1d30,
-    metalness: 0.2,
-    roughness: 0.04,
+    color: 0x0a1626,
+    metalness: 0.26,
+    roughness: 0.03,
     clearcoat: 1.0,
     transparent: true,
-    opacity: 0.72,
-    envMapIntensity: 1.5,
+    opacity: 0.76,
+    envMapIntensity: 2.0,
     depthWrite: false,
   });
   const interiorMat = new THREE.MeshStandardMaterial({ color: 0x171a20, roughness: 0.82 });
@@ -820,6 +838,14 @@ export function buildRx8(textures: ProceduralTexturePack): CarRig {
   rearValance.position.set(0, 0.3, -2.12);
   bodyTilt.add(rearValance);
 
+  const rx8Plate = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.54, 0.135),
+    new THREE.MeshBasicMaterial({ map: textures.rx8PlateMap }),
+  );
+  rx8Plate.position.set(0, 0.56, -2.185);
+  rx8Plate.rotation.y = Math.PI;
+  bodyTilt.add(rx8Plate);
+
   // Headlight beams
   const headlightSpots: THREE.SpotLight[] = [];
   for (const s of [-1, 1]) {
@@ -904,9 +930,10 @@ export function buildRx8(textures: ProceduralTexturePack): CarRig {
     driverExitLocal: new THREE.Vector3(1.55, 0, 0.0),
     applyPaint: (preset: PaintPreset) => {
       paintMat.color.set(preset.hex);
-      paintMat.metalness = preset.metalness;
-      paintMat.roughness = preset.roughness;
+      paintMat.metalness = Math.max(preset.metalness, 0.52);
+      paintMat.roughness = Math.min(preset.roughness, 0.11);
       paintMat.clearcoat = preset.clearcoat;
+      paintMat.clearcoatRoughness = 0.018;
     },
     setLights: (headlights: boolean, braking: boolean, reversing: boolean) => {
       headlightMat.emissiveIntensity = headlights ? 2.4 : 0.5;
