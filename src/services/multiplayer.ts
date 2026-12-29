@@ -32,6 +32,7 @@ export interface MultiplayerCallbacks {
   onPlayerLeave: (id: string) => void;
   onStartRace: (startedAt: number) => void;
   onChat: (msg: ChatMessage) => void;
+  onError?: (message: string) => void;
   onDisconnect: () => void;
 }
 
@@ -114,6 +115,8 @@ export class MultiplayerClient {
           text: String(data.text || ''),
           ts: Number(data.ts || Date.now()),
         });
+      } else if (type === 'error') {
+        this.cb.onError?.(String(data.message || 'Could not join room.'));
       }
     };
 

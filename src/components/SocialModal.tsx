@@ -15,10 +15,13 @@ import {
 import type { ChatMessage } from '../services/multiplayer';
 import {
   addFriendByCode,
+  checkUsernameAvailable,
+  claimUniqueUsername,
   createOnlineRoom,
   deleteOnlineRoom,
   removeFriendRequest,
   respondFriendRequest,
+  validateUsernameFormat,
   type FriendRequestDoc,
   type OnlineRoomDoc,
   type PlayerProfile,
@@ -33,6 +36,7 @@ interface SocialModalProps {
   authError: string;
   onSignInGoogle: () => void;
   onSignOut: () => void;
+  onProfileUpdated: (next: PlayerProfile) => void;
   friendRelations: FriendRequestDoc[];
   publicRooms: OnlineRoomDoc[];
   connectedRoomId: string;
@@ -54,6 +58,7 @@ export const SocialModal: React.FC<SocialModalProps> = ({
   authError,
   onSignInGoogle,
   onSignOut,
+  onProfileUpdated,
   friendRelations,
   publicRooms,
   connectedRoomId,
@@ -70,6 +75,10 @@ export const SocialModal: React.FC<SocialModalProps> = ({
   const [friendCodeInput, setFriendCodeInput] = useState('');
   const [friendMsg, setFriendMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [friendBusy, setFriendBusy] = useState(false);
+
+  const [usernameInput, setUsernameInput] = useState('');
+  const [usernameStatus, setUsernameStatus] = useState<{ ok: boolean; text: string } | null>(null);
+  const [usernameBusy, setUsernameBusy] = useState(false);
 
   const [newRoomName, setNewRoomName] = useState('');
   const [newRoomMode, setNewRoomMode] = useState<'freeroam' | 'race'>('freeroam');
@@ -142,9 +151,61 @@ export const SocialModal: React.FC<SocialModalProps> = ({
     }
   };
 
+  const handleCheckUsername = async () => {
+    const v = validateUsernameFormat(usernameInput);
+    if (!v.ok) {
+      setUsernameStatus({ ok: false, text: v.error || 'Invalid username.' });
+      return;
+    }
+    setUsernameBusy(true);
+    setUsernameStatus(null);
+    try {
+      const res = await checkUsernameAvailable(usernameInput);
+      setUsernameStatus({ ok: res.available, text: res.message });
+    } catch (err) {
+      setUsernameStatus({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Could not check username.',
+      });
+    } finally {
+      setUsernameBusy(false);
+    }
+  };
+
+  const handleClaimUsername = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    const v = validateUsernameFormat(usernameInput);
+    if (!v.ok) {
+      setUsernameStatus({ ok: false, text: v.error || 'Invalid username.' });
+      return;
+    }
+    setUsernameBusy(true);
+    setUsernameStatus(null);
+    try {
+      const res = await claimUniqueUsername(profile, usernameInput);
+      setUsernameStatus({ ok: res.ok, text: res.message });
+      if (res.ok && res.profile) {
+        onProfileUpdated(res.profile);
+        setUsernameInput('');
+      }
+    } catch (err) {
+      setUsernameStatus({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Could not claim username.',
+      });
+    } finally {
+      setUsernameBusy(false);
+    }
+  };
+
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile) return;
+    if (!profile.username) {
+      setRoomError('Choose your unique username above before creating a room.');
+      return;
+    }
     setRoomBusy(true);
     setRoomError('');
     try {
@@ -160,6 +221,10 @@ export const SocialModal: React.FC<SocialModalProps> = ({
 
   const handleJoinCustom = (e: React.FormEvent) => {
     e.preventDefault();
+    if (profile && !profile.username) {
+      setRoomError('Choose your unique username above before joining a room.');
+      return;
+    }
     const cleaned = joinRoomInput.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
     if (cleaned.length < 3) {
       setRoomError('Enter a valid Room ID (at least 3 characters).');
@@ -266,7 +331,15 @@ export const SocialModal: React.FC<SocialModalProps> = ({
                       {profile.displayName.charAt(0).toUpperCase()}
                     </div>
                     <div>
-                      <div className="text-sm font-semibold text-white leading-tight">{profile.displayName}</div>
+                      <div className="flex items-center gap-1.5 text-sm font-semibold text-white leading-tight">
+                        <span>{profile.username ? `@${profile.displayName}` : profile.displayName}</span>
+                        {profile.username && (
+                          <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/20 border border-emerald-400/40 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                            <Check className="w-2.5 h-2.5" />
+                            Unique
+                          </span>
+                        )}
+                      </div>
                       <div className="text-[11px] text-slate-400">
                         Wins: <span className="font-mono-num text-amber-400">{profile.wins}</span>
                       </div>
@@ -284,6 +357,60 @@ export const SocialModal: React.FC<SocialModalProps> = ({
                     </button>
                   </div>
                 </div>
+              )}
+
+              {/* Required One-Time Unique Online Username Picker */}
+              {profile && !profile.username && (
+                <form
+                  onSubmit={handleClaimUsername}
+                  className="rounded-xl border border-amber-400/50 bg-amber-500/10 p-3 space-y-2"
+                >
+                  <div>
+                    <div className="text-xs font-bold text-amber-300">
+                      Choose Your Unique Online Username
+                    </div>
+                    <p className="text-[11px] text-slate-300">
+                      Pick a 3–16 character name (letters, numbers, underscores). Each username can only be used once across all players and is locked to your account.
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <input
+                      type="text"
+                      value={usernameInput}
+                      onChange={(e) => {
+                        setUsernameInput(e.target.value);
+                        setUsernameStatus(null);
+                      }}
+                      maxLength={16}
+                      placeholder="e.g. ApexKing_99"
+                      className="flex-1 min-w-[160px] rounded-lg border border-white/20 bg-slate-950 px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400"
+                    />
+                    <button
+                      type="button"
+                      disabled={usernameBusy}
+                      onClick={() => void handleCheckUsername()}
+                      className="rounded-lg border border-white/20 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 px-3 py-1.5 text-xs font-semibold text-white whitespace-nowrap"
+                    >
+                      Check
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={usernameBusy}
+                      className="rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 px-3.5 py-1.5 text-xs font-bold text-slate-950 whitespace-nowrap"
+                    >
+                      {usernameBusy ? 'Saving...' : 'Claim Username'}
+                    </button>
+                  </div>
+                  {usernameStatus && (
+                    <div
+                      className={`text-[11px] font-medium ${
+                        usernameStatus.ok ? 'text-emerald-300' : 'text-rose-300'
+                      }`}
+                    >
+                      {usernameStatus.text}
+                    </div>
+                  )}
+                </form>
               )}
 
               {/* Tabs */}
@@ -387,6 +514,10 @@ export const SocialModal: React.FC<SocialModalProps> = ({
                         <button
                           type="button"
                           onClick={() => {
+                            if (profile && !profile.username) {
+                              setRoomError('Choose your unique username above before joining a room.');
+                              return;
+                            }
                             onJoinRoom('GLOBAL');
                             onClose();
                           }}
@@ -492,6 +623,10 @@ export const SocialModal: React.FC<SocialModalProps> = ({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  if (profile && !profile.username) {
+                                    setRoomError('Choose your unique username above before joining a room.');
+                                    return;
+                                  }
                                   onJoinRoom(r.roomId);
                                   onClose();
                                 }}

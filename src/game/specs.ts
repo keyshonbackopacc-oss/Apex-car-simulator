@@ -2,13 +2,17 @@ import type { CarId, CarSpec, ParkingBay, RoadSegment } from './types';
 
 export const WORLD_HALF_SIZE = 280;
 
-export const GARAGE_CENTER = { x: -48, z: -26 };
-export const GARAGE_SIZE = { width: 22, depth: 20, height: 7.4 };
+export const ALL_CAR_IDS: CarId[] = ['jesko', 'faroza912', 'trizenl', 'rx8'];
 
-// Two showroom bays inside the open-front drive-in garage facing +Z
-export const GARAGE_BAYS = {
-  jesko: { x: -53.2, z: -27, heading: 0 },
-  rx8: { x: -42.8, z: -27, heading: 0 },
+export const GARAGE_CENTER = { x: -48, z: -26 };
+export const GARAGE_SIZE = { width: 28, depth: 20, height: 7.4 };
+
+// Four showroom bays inside the open-front drive-in garage facing +Z
+export const GARAGE_BAYS: Record<CarId, { x: number; z: number; heading: number }> = {
+  jesko: { x: -58.0, z: -27, heading: 0 },
+  faroza912: { x: -51.35, z: -27, heading: 0 },
+  trizenl: { x: -44.65, z: -27, heading: 0 },
+  rx8: { x: -38.0, z: -27, heading: 0 },
 };
 
 // Free world spawn right on the grand boulevard in front of the garage
@@ -89,6 +93,76 @@ export const CAR_SPECS: Record<CarId, CarSpec> = {
       { name: 'Volt Yellow', hex: '#eab308', metalness: 0.38, roughness: 0.18, clearcoat: 1.0 },
     ],
     audioProfile: 'rotary',
+  },
+  faroza912: {
+    id: 'faroza912',
+    name: 'Faroza 912',
+    brand: 'Street Tuner',
+    subtitle: '2.6L Twin-Turbo I6 · 6-Speed MT',
+    horsepower: 420,
+    topSpeedKmh: 310,
+    redlineRpm: 8200,
+    idleRpm: 950,
+    manualGears: 6,
+    gearRatios: [3.82, 2.36, 1.68, 1.31, 1.0, 0.79],
+    finalDrive: 3.55,
+    reverseRatio: 3.28,
+    maxSteerRad: 0.6,
+    massKg: 1520,
+    engineForce: 22.8,
+    brakeForce: 30,
+    gripLateral: 13.0,
+    wheelRadius: 0.34,
+    length: 4.6,
+    width: 1.84,
+    height: 1.35,
+    wheelBase: 2.66,
+    trackWidth: 1.6,
+    defaultPaint: '#1d4ed8',
+    paints: [
+      { name: 'Bayfront Blue', hex: '#1d4ed8', metalness: 0.76, roughness: 0.08, clearcoat: 1.0 },
+      { name: 'Midnight Violet', hex: '#4c1d95', metalness: 0.82, roughness: 0.08, clearcoat: 1.0 },
+      { name: 'Pearl White', hex: '#eef2f6', metalness: 0.42, roughness: 0.09, clearcoat: 1.0 },
+      { name: 'Graphite Metal', hex: '#334155', metalness: 0.78, roughness: 0.1, clearcoat: 1.0 },
+      { name: 'Ruby Red', hex: '#b91c1c', metalness: 0.72, roughness: 0.08, clearcoat: 1.0 },
+      { name: 'Silver Mist', hex: '#cbd5e1', metalness: 0.9, roughness: 0.09, clearcoat: 1.0 },
+    ],
+    audioProfile: 'v8_tt',
+  },
+  trizenl: {
+    id: 'trizenl',
+    name: 'TrizenL',
+    brand: 'Super Coupe',
+    subtitle: '3.8L Twin-Turbo V6 · 6-Speed DCT',
+    horsepower: 600,
+    topSpeedKmh: 335,
+    redlineRpm: 7200,
+    idleRpm: 900,
+    manualGears: 6,
+    gearRatios: [4.05, 2.3, 1.59, 1.25, 1.0, 0.79],
+    finalDrive: 3.7,
+    reverseRatio: 3.38,
+    maxSteerRad: 0.56,
+    massKg: 1740,
+    engineForce: 26.2,
+    brakeForce: 33,
+    gripLateral: 14.0,
+    wheelRadius: 0.36,
+    length: 4.71,
+    width: 1.94,
+    height: 1.36,
+    wheelBase: 2.78,
+    trackWidth: 1.66,
+    defaultPaint: '#9ca3af',
+    paints: [
+      { name: 'Sonic Silver', hex: '#9ca3af', metalness: 0.92, roughness: 0.07, clearcoat: 1.0 },
+      { name: 'Obsidian Black', hex: '#14171d', metalness: 0.62, roughness: 0.09, clearcoat: 1.0 },
+      { name: 'Crimson Fury', hex: '#a31217', metalness: 0.74, roughness: 0.07, clearcoat: 1.0 },
+      { name: 'Glacier White', hex: '#f1f5f9', metalness: 0.4, roughness: 0.09, clearcoat: 1.0 },
+      { name: 'Storm Blue', hex: '#0369a1', metalness: 0.76, roughness: 0.08, clearcoat: 1.0 },
+      { name: 'Burnished Gold', hex: '#b45309', metalness: 0.84, roughness: 0.09, clearcoat: 1.0 },
+    ],
+    audioProfile: 'v8_tt',
   },
 };
 

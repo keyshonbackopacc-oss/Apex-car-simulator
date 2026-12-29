@@ -13,7 +13,7 @@ interface PlayerNetState {
   id: string;
   uid: string;
   name: string;
-  carId: 'jesko' | 'rx8';
+  carId: 'jesko' | 'rx8' | 'faroza912' | 'trizenl';
   paintHex: string;
   x: number;
   y: number;
@@ -102,7 +102,10 @@ async function start() {
           id: clientId,
           uid: String(msg.uid || clientId).slice(0, 128),
           name: String(msg.name || 'Racer').trim().slice(0, 32) || 'Racer',
-          carId: msg.carId === 'rx8' ? 'rx8' : 'jesko',
+          carId:
+            msg.carId === 'rx8' || msg.carId === 'faroza912' || msg.carId === 'trizenl'
+              ? msg.carId
+              : 'jesko',
           paintHex: String(msg.paintHex || '#f2f4f7').slice(0, 12),
           x: Number(msg.x) || -48,
           y: Number(msg.y) || 0,
@@ -118,6 +121,17 @@ async function start() {
 
         if (!rooms.has(roomId)) rooms.set(roomId, new Map());
         const room = rooms.get(roomId)!;
+
+        // Prevent duplicate usernames inside the same live room (case-insensitive)
+        const nameKey = player.name.trim().toLowerCase();
+        for (const existing of room.values()) {
+          if (existing.player.uid !== player.uid && existing.player.name.trim().toLowerCase() === nameKey) {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'error', message: 'That username is already in this room.' }));
+            }
+            return;
+          }
+        }
 
         // Send initial snapshot of all existing players in room
         const existingPlayers: PlayerNetState[] = [];
@@ -135,7 +149,10 @@ async function start() {
         const room = rooms.get(currentRoomId);
         const entry = room?.get(clientId);
         if (!entry) return;
-        entry.player.carId = msg.carId === 'rx8' ? 'rx8' : 'jesko';
+        entry.player.carId =
+          msg.carId === 'rx8' || msg.carId === 'faroza912' || msg.carId === 'trizenl'
+            ? msg.carId
+            : 'jesko';
         entry.player.paintHex = String(msg.paintHex || entry.player.paintHex).slice(0, 12);
         entry.player.x = Number(msg.x) || 0;
         entry.player.y = Number(msg.y) || 0;

@@ -6,6 +6,7 @@ import {
   limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -19,9 +20,105 @@ import type { CarId } from '../game/types';
 export interface PlayerProfile {
   uid: string;
   displayName: string;
+  username?: string;
   friendCode: string;
   preferredCar: CarId;
   wins: number;
+}
+
+export function validateUsernameFormat(raw: string): {
+  ok: boolean;
+  display: string;
+  slug: string;
+  error?: string;
+} {
+  const display = raw.trim();
+  if (display.length < 3) {
+    return { ok: false, display, slug: '', error: 'Username must be at least 3 characters.' };
+  }
+  if (display.length > 16) {
+    return { ok: false, display, slug: '', error: 'Username must be 16 characters or fewer.' };
+  }
+  if (!/^[a-zA-Z0-9_]+$/.test(display)) {
+    return { ok: false, display, slug: '', error: 'Use only letters, numbers, and underscores (_).' };
+  }
+  return { ok: true, display, slug: display.toLowerCase() };
+}
+
+export async function checkUsernameAvailable(
+  raw: string,
+): Promise<{ available: boolean; message: string }> {
+  const v = validateUsernameFormat(raw);
+  if (!v.ok) return { available: false, message: v.error || 'Invalid username.' };
+  try {
+    const snap = await getDoc(doc(db, 'usernames', v.slug));
+    if (snap.exists()) {
+      return { available: false, message: `"${v.display}" is already taken.` };
+    }
+    return { available: true, message: `"${v.display}" is available!` };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, `usernames/${v.slug}`);
+  }
+}
+
+export async function claimUniqueUsername(
+  profile: PlayerProfile,
+  raw: string,
+): Promise<{ ok: boolean; message: string; profile?: PlayerProfile }> {
+  if (profile.username) {
+    return {
+      ok: false,
+      message: `Your username @${profile.displayName} is already locked to your account.`,
+    };
+  }
+  const v = validateUsernameFormat(raw);
+  if (!v.ok) return { ok: false, message: v.error || 'Invalid username.' };
+
+  const usernameRef = doc(db, 'usernames', v.slug);
+  const playerRef = doc(db, 'players', profile.uid);
+  try {
+    await runTransaction(db, async (tx) => {
+      const [uSnap, pSnap] = await Promise.all([tx.get(usernameRef), tx.get(playerRef)]);
+      if (uSnap.exists()) {
+        throw new Error('USERNAME_TAKEN');
+      }
+      if (!pSnap.exists()) {
+        throw new Error('PROFILE_MISSING');
+      }
+      if (pSnap.data().username) {
+        throw new Error('ALREADY_CLAIMED');
+      }
+      tx.set(usernameRef, {
+        slug: v.slug,
+        displayName: v.display,
+        uid: profile.uid,
+        createdAt: serverTimestamp(),
+      });
+      tx.update(playerRef, {
+        username: v.slug,
+        displayName: v.display,
+        updatedAt: serverTimestamp(),
+      });
+    });
+    return {
+      ok: true,
+      message: `Username @${v.display} claimed!`,
+      profile: {
+        ...profile,
+        username: v.slug,
+        displayName: v.display,
+      },
+    };
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : '';
+    if (msg === 'USERNAME_TAKEN') {
+      return { ok: false, message: `"${v.display}" is already taken by another player.` };
+    }
+    if (msg === 'ALREADY_CLAIMED') {
+      return { ok: false, message: 'You have already claimed a username.' };
+    }
+    handleFirestoreError(error, OperationType.WRITE, `usernames/${v.slug}`);
+  }
 }
 
 export interface FriendRequestDoc {
@@ -66,8 +163,12 @@ export async function ensurePlayerProfile(
       return {
         uid,
         displayName: String(d.displayName || 'Racer'),
+        username: d.username ? String(d.username) : undefined,
         friendCode: String(d.friendCode || 'APX0000'),
-        preferredCar: d.preferredCar === 'rx8' ? 'rx8' : 'jesko',
+        preferredCar:
+          d.preferredCar === 'rx8' || d.preferredCar === 'faroza912' || d.preferredCar === 'trizenl'
+            ? d.preferredCar
+            : 'jesko',
         wins: Number(d.wins || 0),
       };
     }

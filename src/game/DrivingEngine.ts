@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { EngineAudio } from './audio';
-import { buildJesko, buildRx8, type CarRig } from './cars';
+import { buildCarRig, type CarRig } from './cars';
 import { createNameplateSprite } from './nameplate';
 import {
+  ALL_CAR_IDS,
   FREE_WORLD_SPAWN,
   CAR_SPECS,
   GARAGE_BAYS,
@@ -15,6 +16,7 @@ import {
   RACE_TOTAL_LAPS,
   WORLD_HALF_SIZE,
 } from './specs';
+import { DELIVERY_PAYOUTS, RP_PLACE_MAP, RP_PLACES } from './economy';
 import { createProceduralTextures, type ProceduralTexturePack } from './textures';
 import type { RemotePlayerState } from '../services/multiplayer';
 import type {
@@ -28,6 +30,7 @@ import type {
   MinimapEntity,
   PlayScope,
   RaceResultEntry,
+  RpPlaceId,
   TimeOfDayPreset,
   TransmissionMode,
   WeatherType,
@@ -177,6 +180,8 @@ export class DrivingEngine {
   private activePaintHex: Record<CarId, string> = {
     jesko: CAR_SPECS.jesko.defaultPaint,
     rx8: CAR_SPECS.rx8.defaultPaint,
+    faroza912: CAR_SPECS.faroza912.defaultPaint,
+    trizenl: CAR_SPECS.trizenl.defaultPaint,
   };
   private gameMode: GameMode = 'free';
   private playScope: PlayScope = 'offline';
@@ -221,6 +226,16 @@ export class DrivingEngine {
   private raceElapsedSec = 0;
   private playerFinishSec: number | null = null;
   private raceResults: RaceResultEntry[] = [];
+
+  // RP Places, Delivery & Earning Hooks
+  private deliveryTarget: RpPlaceId | null = null;
+  private deliveryBeacon: THREE.Group;
+  private cruiseTimer = 0;
+  private onReward?: (
+    kind: 'race_win' | 'race_finish' | 'parking_bay' | 'delivery' | 'cruise',
+    label: string,
+    amount?: number,
+  ) => void;
 
   // First-person on-foot state
   private footX = FREE_WORLD_SPAWN.x + 2.2;
@@ -283,11 +298,11 @@ export class DrivingEngine {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.06;
     const maxDpr = this.isSoftwareGl ? 1 : this.isMobile ? 1.0 : Math.min(window.devicePixelRatio, 1.75);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = this.isMobile ? THREE.BasicShadowMap : THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = this.isMobile ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     container.appendChild(this.renderer.domElement);
 
@@ -296,13 +311,14 @@ export class DrivingEngine {
     this.scene.background = new THREE.Color(0xdbe2e8);
     this.scene.fog = new THREE.FogExp2(0xdbe2e8, 0.0036);
 
-    // Procedural PBR textures FIRST so we can bake the sunset sky dome into PMREM car reflections!
+    // Procedural PBR textures FIRST so we can bake the high-contrast sky dome into PMREM car reflections!
     const rawAniso = this.renderer.capabilities.getMaxAnisotropy();
     const cappedAniso = this.isMobile ? Math.min(2, rawAniso) : Math.min(4, rawAniso);
     this.textures = createProceduralTextures(cappedAniso);
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     pmrem.compileEquirectangularShader();
     this.scene.environment = pmrem.fromEquirectangular(this.textures.skyDomeMap).texture;
+    this.scene.environmentIntensity = 1.18;
     pmrem.dispose();
 
     // Camera
@@ -341,16 +357,21 @@ export class DrivingEngine {
 
     this.world = buildWorld(this.scene, this.textures);
 
-    // Build BOTH cars physically in the world
+    // Build ALL 4 cars physically in the world
     this.cars = {
-      jesko: buildJesko(this.textures),
-      rx8: buildRx8(this.textures),
+      jesko: buildCarRig('jesko', this.textures),
+      faroza912: buildCarRig('faroza912', this.textures),
+      trizenl: buildCarRig('trizenl', this.textures),
+      rx8: buildCarRig('rx8', this.textures),
     };
-    this.scene.add(this.cars.jesko.root);
-    this.scene.add(this.cars.rx8.root);
+    ALL_CAR_IDS.forEach((id) => {
+      this.scene.add(this.cars[id].root);
+    });
 
     this.carPhys = {
       jesko: this.makeFreshPhys(FREE_WORLD_SPAWN.x, FREE_WORLD_SPAWN.z, FREE_WORLD_SPAWN.heading, 'jesko'),
+      faroza912: this.makeFreshPhys(GARAGE_BAYS.faroza912.x, GARAGE_BAYS.faroza912.z, GARAGE_BAYS.faroza912.heading, 'faroza912'),
+      trizenl: this.makeFreshPhys(GARAGE_BAYS.trizenl.x, GARAGE_BAYS.trizenl.z, GARAGE_BAYS.trizenl.heading, 'trizenl'),
       rx8: this.makeFreshPhys(GARAGE_BAYS.rx8.x, GARAGE_BAYS.rx8.z, GARAGE_BAYS.rx8.heading, 'rx8'),
     };
     this.syncCarMeshes();
@@ -402,6 +423,30 @@ export class DrivingEngine {
     this.checkpointRing.add(colMesh);
     this.checkpointRing.visible = false;
     this.scene.add(this.checkpointRing);
+
+    // Glowing Emerald Delivery Drop-off Beacon
+    this.deliveryBeacon = new THREE.Group();
+    const dTorus = new THREE.Mesh(
+      new THREE.TorusGeometry(4.4, 0.22, 12, 32),
+      new THREE.MeshBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.9 }),
+    );
+    dTorus.rotation.x = Math.PI / 2;
+    dTorus.position.y = 0.35;
+    this.deliveryBeacon.add(dTorus);
+    const dCol = new THREE.Mesh(
+      new THREE.CylinderGeometry(4.2, 4.2, 14, 24, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0x34d399,
+        transparent: true,
+        opacity: 0.16,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    dCol.position.y = 7;
+    this.deliveryBeacon.add(dCol);
+    this.deliveryBeacon.visible = false;
+    this.scene.add(this.deliveryBeacon);
 
     // Rain streaks (single LineSegments draw call — crisp & blazingly fast on phones)
     this.rainCount = this.isMobile ? 260 : 520;
@@ -1006,7 +1051,7 @@ export class DrivingEngine {
     let entry = this.remoteCars.get(player.id);
     if (!entry || entry.carId !== player.carId) {
       if (entry) this.scene.remove(entry.rig.root);
-      const rig = player.carId === 'rx8' ? buildRx8(this.textures) : buildJesko(this.textures);
+      const rig = buildCarRig(player.carId, this.textures);
       rig.applyPaint({
         name: 'Remote',
         hex: player.paintHex || '#38bdf8',
@@ -1084,13 +1129,13 @@ export class DrivingEngine {
   private spawnOfflineBots(): void {
     this.clearBots();
     const botDefs: { name: string; carId: CarId; color: string; baseSpeed: number; lane: number }[] = [
-      { name: 'Viper', carId: 'jesko', color: '#ea580c', baseSpeed: 42, lane: 2.8 },
-      { name: 'Kaito', carId: 'rx8', color: '#0284c7', baseSpeed: 37, lane: -2.6 },
-      { name: 'Nova', carId: 'jesko', color: '#0f766e', baseSpeed: 40, lane: 0.2 },
+      { name: 'Viper', carId: 'trizenl', color: '#9ca3af', baseSpeed: 42, lane: 2.8 },
+      { name: 'Kaito', carId: 'faroza912', color: '#1d4ed8', baseSpeed: 39, lane: -2.6 },
+      { name: 'Nova', carId: 'rx8', color: '#0f766e', baseSpeed: 37, lane: 0.2 },
     ];
     botDefs.forEach((def, idx) => {
       const slot = RACE_GRID[idx + 1] || RACE_GRID[0];
-      const rig = def.carId === 'rx8' ? buildRx8(this.textures) : buildJesko(this.textures);
+      const rig = buildCarRig(def.carId, this.textures);
       rig.applyPaint({ name: def.name, hex: def.color, metalness: 0.7, roughness: 0.16, clearcoat: 1.0 });
       rig.root.add(createNameplateSprite(def.name, def.color));
       rig.root.position.set(slot.x, 0, slot.z);
@@ -1211,6 +1256,44 @@ export class DrivingEngine {
     this.emitHud();
   }
 
+  public setRewardCallback(
+    cb: (
+      kind: 'race_win' | 'race_finish' | 'parking_bay' | 'delivery' | 'cruise',
+      label: string,
+      amount?: number,
+    ) => void,
+  ): void {
+    this.onReward = cb;
+  }
+
+  public teleportToRpPlace(id: RpPlaceId): void {
+    const place = RP_PLACE_MAP[id];
+    const p = this.carPhys[this.activeCarId];
+    p.x = place.entryX;
+    p.z = place.entryZ;
+    p.y = 0;
+    p.vx = 0;
+    p.vy = 0;
+    p.vz = 0;
+    p.heading = place.entryHeading;
+    this.inCar = true;
+    this.syncCarMeshes();
+    this.snapCameraBehindActiveCar();
+    this.emitHud();
+  }
+
+  public setDeliveryTarget(id: RpPlaceId | null): void {
+    this.deliveryTarget = id;
+    if (id) {
+      const place = RP_PLACE_MAP[id];
+      this.deliveryBeacon.position.set(place.entryX, 0, place.entryZ);
+      this.deliveryBeacon.visible = true;
+    } else {
+      this.deliveryBeacon.visible = false;
+    }
+    this.emitHud();
+  }
+
   public toggleExitEnterCar(): void {
     if (this.inCar) {
       // Step out beside driver's door into First-Person On-Foot Mode
@@ -1245,7 +1328,7 @@ export class DrivingEngine {
   private findNearestCar(maxDist: number): CarId | null {
     let best: CarId | null = null;
     let bestD = maxDist;
-    (['jesko', 'rx8'] as CarId[]).forEach((id) => {
+    ALL_CAR_IDS.forEach((id) => {
       const p = this.carPhys[id];
       const d = Math.hypot(this.footX - p.x, this.footZ - p.z);
       if (d < bestD) {
@@ -1487,15 +1570,17 @@ export class DrivingEngine {
         }
       }
     }
-    // Soft car-to-car collision
+    // Soft car-to-car collision against all other player showroom cars
     if (!hit) {
-      const otherId: CarId = id === 'jesko' ? 'rx8' : 'jesko';
-      const o = this.carPhys[otherId];
-      const dx = nextX - o.x;
-      const dz = nextZ - o.z;
-      const dist = Math.hypot(dx, dz);
-      if (dist < 3.4) {
-        hit = true;
+      for (const otherId of ALL_CAR_IDS) {
+        if (otherId === id) continue;
+        const o = this.carPhys[otherId];
+        const dx = nextX - o.x;
+        const dz = nextZ - o.z;
+        if (Math.hypot(dx, dz) < 3.4) {
+          hit = true;
+          break;
+        }
       }
     }
 
@@ -1595,7 +1680,7 @@ export class DrivingEngine {
       }
       if (!blocked) {
         // Gentle body check against cars
-        for (const id of ['jesko', 'rx8'] as CarId[]) {
+        for (const id of ALL_CAR_IDS) {
           const cp = this.carPhys[id];
           if (Math.hypot(candX - cp.x, candZ - cp.z) < 1.35) {
             blocked = true;
@@ -1615,7 +1700,7 @@ export class DrivingEngine {
   }
 
   private syncCarMeshes(): void {
-    (['jesko', 'rx8'] as CarId[]).forEach((id) => {
+    ALL_CAR_IDS.forEach((id) => {
       const rig = this.cars[id];
       const p = this.carPhys[id];
       rig.root.position.set(p.x, p.y, p.z);
@@ -1787,6 +1872,7 @@ export class DrivingEngine {
           this.parkingAdvanceCooldown = 1.6;
           this.audio.playParkingSuccess();
           this.world.setActiveParkingBay(this.parkingIndex, 'parked');
+          this.onReward?.('parking_bay', `Bay ${bay.label} Cleared`);
         } else {
           this.world.setActiveParkingBay(this.parkingIndex, 'aligning');
         }
@@ -1856,6 +1942,14 @@ export class DrivingEngine {
       pz > GARAGE_CENTER.z - GARAGE_SIZE.depth / 2 - 4 &&
       pz < GARAGE_CENTER.z + GARAGE_SIZE.depth / 2 + 9;
 
+    let nearRpPlace: RpPlaceId | null = null;
+    for (const pl of RP_PLACES) {
+      if (Math.hypot(px - pl.entryX, pz - pl.entryZ) <= pl.entryRadius) {
+        nearRpPlace = pl.id;
+        break;
+      }
+    }
+
     const gearDisplay =
       this.transmission === 'auto'
         ? this.autoGear === 'D'
@@ -1897,6 +1991,8 @@ export class DrivingEngine {
       inCar: this.inCar,
       nearCarId: this.inCar ? null : this.findNearestCar(4.4),
       nearGarage,
+      nearRpPlace,
+      activeDeliveryTarget: this.deliveryTarget,
       gameMode: this.gameMode,
       playScope: this.playScope,
       onlineRoomId: this.onlineRoomId,
@@ -1922,6 +2018,8 @@ export class DrivingEngine {
       playerHeading: pHead,
       carsMap: {
         jesko: { x: this.carPhys.jesko.x, z: this.carPhys.jesko.z, heading: this.carPhys.jesko.heading, carId: 'jesko', active: this.activeCarId === 'jesko' },
+        faroza912: { x: this.carPhys.faroza912.x, z: this.carPhys.faroza912.z, heading: this.carPhys.faroza912.heading, carId: 'faroza912', active: this.activeCarId === 'faroza912' },
+        trizenl: { x: this.carPhys.trizenl.x, z: this.carPhys.trizenl.z, heading: this.carPhys.trizenl.heading, carId: 'trizenl', active: this.activeCarId === 'trizenl' },
         rx8: { x: this.carPhys.rx8.x, z: this.carPhys.rx8.z, heading: this.carPhys.rx8.heading, carId: 'rx8', active: this.activeCarId === 'rx8' },
       },
       opponentsMap,
@@ -2033,6 +2131,10 @@ export class DrivingEngine {
             this.raceResults = this.computeRaceStandings();
             this.raceWon = (this.raceResults.find((r) => r.isPlayer)?.position || 2) === 1;
             this.audio.playParkingSuccess();
+            this.onReward?.(
+              this.raceWon ? 'race_win' : 'race_finish',
+              this.raceWon ? '1st Place Race Win' : 'Race Finish Bonus',
+            );
           } else {
             this.raceLap += 1;
             this.raceCheckpoint = 1;
@@ -2120,10 +2222,11 @@ export class DrivingEngine {
     const dt = Math.min(rawDt, 0.05);
     const elapsed = this.clock.getElapsedTime();
 
-    // Update active car physics (and keep inactive parked car gently settled)
+    // Update active car physics (and keep inactive parked cars gently settled)
     const activeSlip = this.stepCarPhysics(this.activeCarId, dt, true);
-    const otherId: CarId = this.activeCarId === 'jesko' ? 'rx8' : 'jesko';
-    this.stepCarPhysics(otherId, dt, false);
+    ALL_CAR_IDS.forEach((id) => {
+      if (id !== this.activeCarId) this.stepCarPhysics(id, dt, false);
+    });
 
     if (!this.inCar && this.started) {
       this.stepOnFoot(dt);
@@ -2135,14 +2238,41 @@ export class DrivingEngine {
     this.updateParkingChallenge(dt);
     this.updateRaceAndOpponents(dt, elapsed);
 
+    // RP delivery drop-off & high-speed cruise earning loop
+    const activePhys = this.carPhys[this.activeCarId];
+    const pxNow = this.inCar ? activePhys.x : this.footX;
+    const pzNow = this.inCar ? activePhys.z : this.footZ;
+    if (this.deliveryTarget) {
+      this.deliveryBeacon.rotation.y = elapsed * 1.1;
+      const targetPlace = RP_PLACE_MAP[this.deliveryTarget];
+      if (Math.hypot(pxNow - targetPlace.entryX, pzNow - targetPlace.entryZ) <= targetPlace.entryRadius) {
+        const payout = DELIVERY_PAYOUTS[this.deliveryTarget];
+        const doneName = targetPlace.shortLabel;
+        this.deliveryTarget = null;
+        this.deliveryBeacon.visible = false;
+        this.audio.playParkingSuccess();
+        this.onReward?.('delivery', `Delivery to ${doneName}`, payout);
+      }
+    }
+    if (this.started && this.inCar && !this.raceRunning) {
+      const kmh = Math.hypot(activePhys.vx, activePhys.vz) * 3.6;
+      if (kmh > 55) {
+        this.cruiseTimer += dt;
+        if (this.cruiseTimer >= 12) {
+          this.cruiseTimer = 0;
+          this.onReward?.('cruise', 'Cruise Bonus');
+        }
+      } else {
+        this.cruiseTimer = Math.max(0, this.cruiseTimer - dt * 0.25);
+      }
+    }
+
     // Move sun/atmosphere/weather particles smoothly around player
-    const fx = this.inCar ? this.carPhys[this.activeCarId].x : this.footX;
-    const fz = this.inCar ? this.carPhys[this.activeCarId].z : this.footZ;
-    this.updateAtmosphere(dt, elapsed, fx, fz);
+    this.updateAtmosphere(dt, elapsed, pxNow, pzNow);
 
     if (!this.started) {
-      // Low dramatic hero showroom orbit framing the Farazo 910 with APEX GARAGE behind it
-      const p = this.carPhys.jesko;
+      // Low dramatic hero showroom orbit framing the selected car with APEX GARAGE behind it
+      const p = activePhys;
       const a = Math.sin(elapsed * 0.28) * 0.55 + 0.58;
       this.camera.position.set(p.x + Math.sin(a) * 5.75, p.y + 1.38, p.z + Math.cos(a) * 5.75);
       this.camera.lookAt(p.x, p.y + 0.65, p.z);

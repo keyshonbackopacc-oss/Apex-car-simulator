@@ -1,5 +1,7 @@
 import * as THREE from 'three';
+import { RP_PLACE_MAP } from './economy';
 import {
+  ALL_CAR_IDS,
   GARAGE_BAYS,
   GARAGE_CENTER,
   GARAGE_SIZE,
@@ -381,19 +383,20 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
   garageFloor.receiveShadow = true;
   garageGroup.add(garageFloor);
 
-  // Glowing amber showroom bay outline pads
+  // Glowing amber showroom bay outline pads (4 bays side-by-side)
   const bayGlowMat = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
-  for (const bayPos of [GARAGE_BAYS.jesko, GARAGE_BAYS.rx8]) {
+  for (const carId of ALL_CAR_IDS) {
+    const bayPos = GARAGE_BAYS[carId];
     const localX = bayPos.x - GARAGE_CENTER.x;
     const localZ = bayPos.z - GARAGE_CENTER.z;
     const pad = new THREE.Mesh(
-      new THREE.BoxGeometry(3.9, 0.04, 6.2),
+      new THREE.BoxGeometry(3.6, 0.04, 6.2),
       new THREE.MeshStandardMaterial({ color: 0x141923, roughness: 0.24, metalness: 0.5 }),
     );
     pad.position.set(localX, 0.12, localZ);
     pad.receiveShadow = true;
     garageGroup.add(pad);
-    for (const sx of [-2.0, 2.0]) {
+    for (const sx of [-1.85, 1.85]) {
       const strip = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.05, 6.4), bayGlowMat);
       strip.position.set(localX + sx, 0.13, localZ);
       garageGroup.add(strip);
@@ -533,6 +536,254 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     });
   });
 
+  // 7b. Interactive RP Places: Supermarket, Car Dealership, Café & Fuel Station
+  const rpPadMats: THREE.MeshBasicMaterial[] = [];
+  const addRpEntryPad = (x: number, z: number, colorHex: number, radius = 3.2) => {
+    const padMat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    rpPadMats.push(padMat);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(radius - 0.35, radius, 32), padMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(x, 0.082, z);
+    scene.add(ring);
+    const disc = new THREE.Mesh(
+      new THREE.CircleGeometry(radius - 0.4, 28),
+      new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.14, depthWrite: false }),
+    );
+    disc.rotation.x = -Math.PI / 2;
+    disc.position.set(x, 0.08, z);
+    scene.add(disc);
+  };
+
+  // --- (A) APEX FRESH MARKET (Supermarket) at (-26, 25), facing north toward boulevard z=0 ---
+  {
+    const mk = RP_PLACE_MAP.supermarket;
+    const g = new THREE.Group();
+    g.position.set(mk.x, 0, mk.z);
+
+    // Concrete shopping apron & parking stripes connecting straight to z=0 boulevard
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(28, 0.05, 22), plazaMat);
+    apron.position.set(0, 0.025, -4.5);
+    apron.receiveShadow = true;
+    g.add(apron);
+    for (let i = -3; i <= 3; i++) {
+      if (i === 0) continue;
+      const stripe = new THREE.Mesh(new THREE.PlaneGeometry(0.14, 4.6), whiteLineMat);
+      stripe.rotation.x = -Math.PI / 2;
+      stripe.position.set(i * 3.4, 0.06, -9.8);
+      g.add(stripe);
+    }
+
+    // Main market building (clean modern stone + emerald canopy + glass storefront)
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xe5e9ec, roughness: 0.72, metalness: 0.05 });
+    const emMat = new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.4, metalness: 0.25 });
+    const storeGlass = new THREE.MeshStandardMaterial({ color: 0xaedbc9, roughness: 0.14, metalness: 0.4, transparent: true, opacity: 0.6 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(mk.width, 6.2, mk.depth), wallMat);
+    body.position.set(0, 3.1, 0);
+    body.castShadow = true;
+    body.receiveShadow = true;
+    g.add(body);
+
+    const storefront = new THREE.Mesh(new THREE.BoxGeometry(mk.width - 2.6, 3.8, 0.2), storeGlass);
+    storefront.position.set(0, 1.9, -mk.depth / 2 - 0.08);
+    g.add(storefront);
+
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(mk.width + 0.8, 0.45, 2.8), emMat);
+    awning.position.set(0, 4.35, -mk.depth / 2 - 1.2);
+    awning.castShadow = true;
+    g.add(awning);
+
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(13.5, 2.5), new THREE.MeshBasicMaterial({ map: textures.supermarketSignMap }));
+    sign.position.set(0, 5.7, -mk.depth / 2 - 0.15);
+    sign.rotation.y = Math.PI;
+    g.add(sign);
+
+    // Subtle interior warm grocery light
+    const marketLight = new THREE.PointLight(0xd1fae5, 55, 26, 1.4);
+    marketLight.position.set(0, 4.8, -mk.depth / 2 - 2.5);
+    g.add(marketLight);
+
+    // Shopping cart corral beside storefront
+    const corral = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 1.6), new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.8, roughness: 0.35, wireframe: true }));
+    corral.position.set(-7.5, 0.45, -mk.depth / 2 - 2.2);
+    g.add(corral);
+
+    scene.add(g);
+    addRpEntryPad(mk.entryX, mk.entryZ, 0x10b981, 3.3);
+    colliders.push({
+      id: 'rp_supermarket',
+      minX: mk.x - mk.width / 2,
+      maxX: mk.x + mk.width / 2,
+      minZ: mk.z - mk.depth / 2,
+      maxZ: mk.z + mk.depth / 2,
+      height: 6.5,
+      tag: 'building',
+    });
+  }
+
+  // --- (B) APEX MOTORS DEALERSHIP at (56, -24), facing south toward boulevard z=0 ---
+  {
+    const dl = RP_PLACE_MAP.dealership;
+    const g = new THREE.Group();
+    g.position.set(dl.x, 0, dl.z);
+
+    // Dark luxury slate showroom forecourt
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(34, 0.055, 22), new THREE.MeshStandardMaterial({ color: 0x262d36, roughness: 0.5, metalness: 0.25 }));
+    apron.position.set(0, 0.028, 4.5);
+    apron.receiveShadow = true;
+    g.add(apron);
+
+    // Sleek dark architectural glass pavilion
+    const darkFrame = new THREE.MeshStandardMaterial({ color: 0x0f141c, roughness: 0.36, metalness: 0.72 });
+    const glassMatD = new THREE.MeshStandardMaterial({ color: 0x9ec5e6, roughness: 0.08, metalness: 0.45, transparent: true, opacity: 0.46, depthWrite: false });
+    const goldBand = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(dl.width, 7.2, 0.8), darkFrame);
+    backWall.position.set(0, 3.6, -dl.depth / 2 + 0.4);
+    backWall.castShadow = true;
+    g.add(backWall);
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(dl.width + 1.8, 0.72, dl.depth + 2.8), darkFrame);
+    roof.position.set(0, 7.3, 0.9);
+    roof.castShadow = true;
+    g.add(roof);
+
+    const accentStrip = new THREE.Mesh(new THREE.BoxGeometry(dl.width + 1.8, 0.16, 0.18), goldBand);
+    accentStrip.position.set(0, 6.85, dl.depth / 2 + 2.35);
+    g.add(accentStrip);
+
+    const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(dl.width - 1.2, 6.5, 0.25), glassMatD);
+    frontGlass.position.set(0, 3.25, dl.depth / 2 - 0.2);
+    g.add(frontGlass);
+
+    for (const sx of [-1, 1]) {
+      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(0.25, 6.5, dl.depth), glassMatD);
+      sideGlass.position.set(sx * (dl.width / 2 - 0.2), 3.25, 0);
+      g.add(sideGlass);
+    }
+
+    // Outdoor raised showcase turntable plinth in front of dealership glass
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.45, 0.26, 28), new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.28, metalness: 0.65 }));
+    plinth.position.set(-7.5, 0.13, dl.depth / 2 + 4.4);
+    plinth.receiveShadow = true;
+    g.add(plinth);
+    const plinthRing = new THREE.Mesh(new THREE.RingGeometry(3.25, 3.45, 32), goldBand);
+    plinthRing.rotation.x = -Math.PI / 2;
+    plinthRing.position.set(-7.5, 0.08, dl.depth / 2 + 4.4);
+    g.add(plinthRing);
+
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(15.2, 2.8), new THREE.MeshBasicMaterial({ map: textures.dealershipSignMap }));
+    sign.position.set(0, 8.2, dl.depth / 2 + 2.35);
+    g.add(sign);
+
+    const dealerLight = new THREE.PointLight(0xfff1d6, 95, 34, 1.3);
+    dealerLight.position.set(0, 6.2, 2);
+    g.add(dealerLight);
+
+    scene.add(g);
+    addRpEntryPad(dl.entryX, dl.entryZ, 0xf59e0b, 3.5);
+    colliders.push({
+      id: 'rp_dealership',
+      minX: dl.x - dl.width / 2,
+      maxX: dl.x + dl.width / 2,
+      minZ: dl.z - dl.depth / 2,
+      maxZ: dl.z + dl.depth / 2,
+      height: 7.5,
+      tag: 'building',
+    });
+  }
+
+  // --- (C) SUMMIT CAFÉ & FUEL at (100, -23), facing south toward boulevard z=0 ---
+  {
+    const cf = RP_PLACE_MAP.cafe;
+    const g = new THREE.Group();
+    g.position.set(cf.x, 0, cf.z);
+
+    const apron = new THREE.Mesh(new THREE.BoxGeometry(24, 0.05, 22), plazaMat);
+    apron.position.set(0, 0.025, 4.5);
+    apron.receiveShadow = true;
+    g.add(apron);
+
+    // Modern cedar & dark-steel café kiosk
+    const cedarMat = new THREE.MeshStandardMaterial({ color: 0x7c5338, roughness: 0.78 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x16202c, roughness: 0.4, metalness: 0.72 });
+    const skyGlow = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+
+    const kiosk = new THREE.Mesh(new THREE.BoxGeometry(12, 4.8, 7.5), cedarMat);
+    kiosk.position.set(-3.2, 2.4, -1.6);
+    kiosk.castShadow = true;
+    kiosk.receiveShadow = true;
+    g.add(kiosk);
+
+    const kioskGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(9.6, 2.8, 0.18),
+      new THREE.MeshStandardMaterial({ color: 0xbfe3f5, roughness: 0.12, metalness: 0.4, transparent: true, opacity: 0.65 }),
+    );
+    kioskGlass.position.set(-3.2, 1.8, 2.2);
+    g.add(kioskGlass);
+
+    // Cantilevered fuel station canopy + 2 fuel pump islands
+    const canopyRoof = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.55, 8.5), steelMat);
+    canopyRoof.position.set(4.5, 4.9, 3.6);
+    canopyRoof.castShadow = true;
+    g.add(canopyRoof);
+    const canopyEdge = new THREE.Mesh(new THREE.BoxGeometry(10.6, 0.14, 0.16), skyGlow);
+    canopyEdge.position.set(4.5, 4.9, 7.88);
+    g.add(canopyEdge);
+
+    for (const px of [1.4, 7.6]) {
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 4.8, 10), steelMat);
+      col.position.set(px, 2.4, 3.6);
+      col.castShadow = true;
+      g.add(col);
+      const pump = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.7, 0.55), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.4 }));
+      pump.position.set(px, 0.85, 4.7);
+      pump.castShadow = true;
+      g.add(pump);
+      const screen = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.36, 0.06), skyGlow);
+      screen.position.set(px, 1.35, 4.99);
+      g.add(screen);
+    }
+
+    // Two cozy patio tables & umbrellas outside the café window
+    for (const tx of [-6.8, -2.8]) {
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.4, 8), steelMat);
+      pole.position.set(tx, 1.2, 4.2);
+      g.add(pole);
+      const umbrella = new THREE.Mesh(new THREE.ConeGeometry(1.5, 0.55, 8), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.8 }));
+      umbrella.position.set(tx, 2.45, 4.2);
+      umbrella.castShadow = true;
+      g.add(umbrella);
+      const table = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.08, 12), cedarMat);
+      table.position.set(tx, 0.82, 4.2);
+      g.add(table);
+    }
+
+    const sign = new THREE.Mesh(new THREE.PlaneGeometry(14.5, 2.6), new THREE.MeshBasicMaterial({ map: textures.cafeSignMap }));
+    sign.position.set(0.4, 6.2, 2.25);
+    g.add(sign);
+
+    const cafeLight = new THREE.PointLight(0xe0f2fe, 65, 28, 1.35);
+    cafeLight.position.set(2.5, 4.4, 4.2);
+    g.add(cafeLight);
+
+    scene.add(g);
+    addRpEntryPad(cf.entryX, cf.entryZ, 0x38bdf8, 3.2);
+    colliders.push({
+      id: 'rp_cafe_kiosk',
+      minX: cf.x - 9.2,
+      maxX: cf.x + 2.8,
+      minZ: cf.z - 5.4,
+      maxZ: cf.z + 2.2,
+      height: 5.0,
+      tag: 'building',
+    });
+  }
+
   // 8. Asphalt 8 Stunt Launch Ramps with glowing amber chevron lips
   const rampDefs: WorldRamp[] = [
     { x: -16, z: 68, width: 8, length: 14, height: 3.1, heading: 0 },
@@ -660,7 +911,10 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
   const filteredTrees = treePositions.filter(([tx, tz]) => {
     const inGaragePlaza = tx > -74 && tx < -22 && tz > -42 && tz < 6;
     const inParking = tx > 28 && tx < 100 && tz > 2 && tz < 66;
-    return !inGaragePlaza && !inParking;
+    const inSupermarket = tx > -44 && tx < -8 && tz > 6 && tz < 34;
+    const inDealership = tx > 36 && tx < 76 && tz > -34 && tz < -6;
+    const inCafe = tx > 84 && tx < 118 && tz > -32 && tz < -6;
+    return !inGaragePlaza && !inParking && !inSupermarket && !inDealership && !inCafe;
   });
 
   const trunkGeo = new THREE.CylinderGeometry(0.14, 0.34, 13.2, 7);
@@ -841,6 +1095,8 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     update: (elapsed: number) => {
       oceanMesh.position.y = -0.35 + Math.sin(elapsed * 1.1) * 0.08;
       parkingCornerMat.opacity = 0.65 + Math.sin(elapsed * 3.8) * 0.28;
+      const rpPulse = 0.34 + Math.sin(elapsed * 3.1) * 0.16;
+      for (let i = 0; i < rpPadMats.length; i++) rpPadMats[i].opacity = rpPulse;
     },
   };
 }

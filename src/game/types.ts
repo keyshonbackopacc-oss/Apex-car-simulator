@@ -1,4 +1,4 @@
-export type CarId = 'jesko' | 'rx8';
+export type CarId = 'jesko' | 'rx8' | 'faroza912' | 'trizenl';
 
 export type GameMode = 'free' | 'parking' | 'race';
 
@@ -168,6 +168,47 @@ export interface HudState {
   raceElapsedSec: number;
   raceResults: RaceResultEntry[];
   raceWon: boolean;
+  nearRpPlace: RpPlaceId | null;
+  activeDeliveryTarget: RpPlaceId | null;
+}
+
+export type RpPlaceId = 'supermarket' | 'dealership' | 'cafe';
+
+export type RpItemId =
+  | 'groceries'
+  | 'water'
+  | 'snacks'
+  | 'energy'
+  | 'espresso'
+  | 'pastry'
+  | 'wash_kit'
+  | 'flowers';
+
+export interface RpPlaceDef {
+  id: RpPlaceId;
+  name: string;
+  shortLabel: string;
+  radarLetter: string;
+  accentHex: string;
+  x: number;
+  z: number;
+  width: number;
+  depth: number;
+  entryX: number;
+  entryZ: number;
+  entryHeading: number;
+  entryRadius: number;
+  shiftLabel: string;
+  shiftPay: number;
+  shiftCooldownSec: number;
+}
+
+export interface RpShopItem {
+  id: RpItemId;
+  name: string;
+  price: number;
+  place: RpPlaceId;
+  rpNote: string;
 }
 
 export interface ControlInputs {

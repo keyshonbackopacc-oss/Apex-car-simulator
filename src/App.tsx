@@ -5,14 +5,17 @@ import {
   CarFront,
   Cloud,
   CloudRain,
+  Coffee,
   DoorOpen,
   Globe,
   Lightbulb,
   Lock,
+  MapPin,
   Moon,
   MoreHorizontal,
   Play,
   RotateCw,
+  ShoppingBag,
   SlidersHorizontal,
   Snowflake,
   Sparkles,
@@ -22,6 +25,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  Wallet,
   Warehouse,
 } from 'lucide-react';
 import { GarageModal } from './components/GarageModal';
@@ -33,12 +37,26 @@ import { MonetizationModal } from './components/MonetizationModal';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { RaceHudBadge, RaceOverlay } from './components/RaceOverlay';
+import { RpPlaceModal } from './components/RpPlaceModal';
 import { SocialModal } from './components/SocialModal';
 import { SteeringWheel } from './components/SteeringWheel';
 import { TouchJoystick } from './components/TouchJoystick';
 import { auth, googleProvider } from './firebase';
 import { DrivingEngine } from './game/DrivingEngine';
-import { CAR_SPECS, PARKING_BAYS, RACE_TOTAL_LAPS } from './game/specs';
+import {
+  CAR_PRICES,
+  CRUISE_REWARD,
+  FUEL_REFILL_COST,
+  MAX_PLAYER_CASH,
+  PARKING_BAY_REWARD,
+  RACE_FINISH_REWARD,
+  RACE_WIN_REWARD,
+  RP_ITEM_MAP,
+  RP_PLACE_MAP,
+  RP_PLACES,
+  formatCash,
+} from './game/economy';
+import { ALL_CAR_IDS, CAR_SPECS, GARAGE_BAYS, PARKING_BAYS, RACE_TOTAL_LAPS } from './game/specs';
 import type {
   AutoGear,
   CameraMode,
@@ -48,10 +66,19 @@ import type {
   HudState,
   ManualGear,
   PlayScope,
+  RpItemId,
+  RpPlaceId,
   TimeOfDayPreset,
   TransmissionMode,
   WeatherType,
 } from './game/types';
+import {
+  loadLocalWallet,
+  loadOrCreateCloudWallet,
+  persistCloudWallet,
+  saveLocalWallet,
+  type WalletState,
+} from './services/economy';
 import { MultiplayerClient, type ChatMessage } from './services/multiplayer';
 import {
   ensurePlayerProfile,
@@ -68,7 +95,7 @@ const INITIAL_HUD: HudState = {
   speedKmh: 0,
   rpm: 1100,
   redlineRpm: 8500,
-  activeCarId: 'jesko',
+  activeCarId: 'rx8',
   gearDisplay: 'D1',
   autoGear: 'D',
   manualGear: '1',
@@ -76,6 +103,8 @@ const INITIAL_HUD: HudState = {
   inCar: true,
   nearCarId: null,
   nearGarage: true,
+  nearRpPlace: null,
+  activeDeliveryTarget: null,
   gameMode: 'free',
   playScope: 'offline',
   onlineRoomId: '',
@@ -96,8 +125,10 @@ const INITIAL_HUD: HudState = {
   playerZ: -6,
   playerHeading: 0,
   carsMap: {
-    jesko: { x: -48, z: -6, heading: 0, carId: 'jesko', active: true },
-    rx8: { x: -42.8, z: -27, heading: 0, carId: 'rx8', active: false },
+    jesko: { x: GARAGE_BAYS.jesko.x, z: GARAGE_BAYS.jesko.z, heading: 0, carId: 'jesko', active: false },
+    faroza912: { x: GARAGE_BAYS.faroza912.x, z: GARAGE_BAYS.faroza912.z, heading: 0, carId: 'faroza912', active: false },
+    trizenl: { x: GARAGE_BAYS.trizenl.x, z: GARAGE_BAYS.trizenl.z, heading: 0, carId: 'trizenl', active: false },
+    rx8: { x: -48, z: -6, heading: 0, carId: 'rx8', active: true },
   },
   opponentsMap: [],
   raceCountdown: 0,
@@ -132,6 +163,8 @@ function loadPrefs(): SavedPrefs {
         transmission: parsed.transmission === 'manual' ? 'manual' : 'auto',
         paints: {
           jesko: typeof parsed.paints?.jesko === 'number' ? parsed.paints.jesko : 0,
+          faroza912: typeof parsed.paints?.faroza912 === 'number' ? parsed.paints.faroza912 : 0,
+          trizenl: typeof parsed.paints?.trizenl === 'number' ? parsed.paints.trizenl : 0,
           rx8: typeof parsed.paints?.rx8 === 'number' ? parsed.paints.rx8 : 0,
         },
       };
@@ -139,7 +172,7 @@ function loadPrefs(): SavedPrefs {
   } catch {
     // ignore storage errors
   }
-  return { transmission: 'auto', paints: { jesko: 0, rx8: 0 } };
+  return { transmission: 'auto', paints: { jesko: 0, faroza912: 0, trizenl: 0, rx8: 0 } };
 }
 
 export default function App() {
@@ -182,6 +215,52 @@ export default function App() {
   const [connectedPlayerCount, setConnectedPlayerCount] = useState(0);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
 
+  // RP Economy & Places state
+  const [wallet, setWallet] = useState<WalletState>(() => loadLocalWallet());
+  const [rpPlaceOpen, setRpPlaceOpen] = useState<RpPlaceId | null>(null);
+  const [rpMenuOpen, setRpMenuOpen] = useState(false);
+  const [shiftEndsAt, setShiftEndsAt] = useState<Record<RpPlaceId, number>>({
+    supermarket: 0,
+    dealership: 0,
+    cafe: 0,
+  });
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [rewardToast, setRewardToast] = useState<string | null>(null);
+
+  const walletRef = useRef<WalletState>(wallet);
+  walletRef.current = wallet;
+  const authUidRef = useRef<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setRewardToast(msg);
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setRewardToast(null), 2800);
+  }, []);
+
+  const updateWallet = useCallback((updater: (prev: WalletState) => WalletState) => {
+    const prev = walletRef.current;
+    const next = updater(prev);
+    walletRef.current = next;
+    setWallet(next);
+    const uid = authUidRef.current;
+    if (uid) {
+      void persistCloudWallet(uid, next).catch(() => {
+        // Silent retry on next update; avoid crashing HUD
+      });
+    } else {
+      saveLocalWallet(next);
+    }
+  }, []);
+
+  // Tick cooldown timer while an RP place modal is open
+  useEffect(() => {
+    if (!rpPlaceOpen) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => setNowMs(Date.now()), 500);
+    return () => clearInterval(id);
+  }, [rpPlaceOpen]);
+
   const mpRef = useRef<MultiplayerClient | null>(null);
   const winRecordedRef = useRef(false);
 
@@ -196,8 +275,33 @@ export default function App() {
 
     // Restore saved transmission & paint preferences
     engine.setTransmission(initialPrefs.current.transmission);
-    engine.applyCarPaint('jesko', initialPrefs.current.paints.jesko);
-    engine.applyCarPaint('rx8', initialPrefs.current.paints.rx8);
+    ALL_CAR_IDS.forEach((id) => {
+      engine.applyCarPaint(id, initialPrefs.current.paints[id] ?? 0);
+    });
+    // Start regular players in their owned starter car (rx8); creator unlocks all on sign-in
+    engine.selectCar(walletRef.current.isCreator ? 'jesko' : 'rx8', false);
+
+    // Wire in-game earning loops (races, parking bays, deliveries, cruising)
+    engine.setRewardCallback((kind, label, customAmount) => {
+      const amount =
+        customAmount ??
+        (kind === 'race_win'
+          ? RACE_WIN_REWARD
+          : kind === 'race_finish'
+            ? RACE_FINISH_REWARD
+            : kind === 'parking_bay'
+              ? PARKING_BAY_REWARD
+              : CRUISE_REWARD);
+      updateWallet((prev) => ({
+        ...prev,
+        cash: prev.isCreator ? MAX_PLAYER_CASH : Math.min(MAX_PLAYER_CASH, prev.cash + amount),
+      }));
+      showToast(
+        walletRef.current.isCreator
+          ? `${label} · ∞ Creator`
+          : `+$${amount.toLocaleString('en-US')} · ${label}`,
+      );
+    });
 
     // Prepare WebSocket multiplayer client
     const mp = new MultiplayerClient({
@@ -226,6 +330,10 @@ export default function App() {
       },
       onChat: (msg) => {
         setChatMessages((prev) => [...prev.slice(-29), msg]);
+      },
+      onError: (message) => {
+        showToast(message);
+        setSocialOpen(true);
       },
       onDisconnect: () => {
         setConnectedRoomId('');
@@ -256,22 +364,38 @@ export default function App() {
       unsubRooms = null;
 
       if (!user) {
+        authUidRef.current = null;
         setUserSignedIn(false);
         setProfile(null);
         setFriendRelations([]);
         setPublicRooms([]);
+        const localW = loadLocalWallet();
+        walletRef.current = localW;
+        setWallet(localW);
+        // Ensure signed-out guests cannot remain in an unowned car
+        setHud((prev) => {
+          if (!localW.ownedCars.includes(prev.activeCarId)) {
+            engineRef.current?.selectCar('rx8', false);
+          }
+          return prev;
+        });
         return;
       }
 
+      authUidRef.current = user.uid;
       setUserSignedIn(true);
       setAuthError('');
       try {
-        const p = await ensurePlayerProfile(
-          user.uid,
-          user.email || '',
-          user.displayName || 'Racer',
-        );
+        const [p, cloudWallet] = await Promise.all([
+          ensurePlayerProfile(user.uid, user.email || '', user.displayName || 'Racer'),
+          loadOrCreateCloudWallet(user.uid, user.email, user.emailVerified),
+        ]);
         setProfile(p);
+        walletRef.current = cloudWallet;
+        setWallet(cloudWallet);
+        if (cloudWallet.isCreator) {
+          showToast('Creator Mode Active · ∞ Infinite Currency');
+        }
         unsubFriends = subscribeFriendRelations(user.uid, setFriendRelations);
         unsubRooms = subscribePublicRooms(setPublicRooms);
       } catch (err) {
@@ -284,7 +408,7 @@ export default function App() {
       unsubFriends?.();
       unsubRooms?.();
     };
-  }, []);
+  }, [showToast]);
 
   // Broadcast local car state over WebSocket ~10Hz while in an online room
   useEffect(() => {
@@ -348,9 +472,114 @@ export default function App() {
     engineRef.current?.setManualGear(g);
   }, []);
 
-  const handleSelectCar = useCallback((id: CarId) => {
-    engineRef.current?.selectCar(id, true);
-  }, []);
+  const handleSelectCar = useCallback(
+    (id: CarId) => {
+      const w = walletRef.current;
+      if (!w.isCreator && !w.ownedCars.includes(id)) {
+        showToast(`${CAR_SPECS[id].name} costs ${formatCash(CAR_PRICES[id], false)} · Buy at Dealership`);
+        setRpPlaceOpen('dealership');
+        return;
+      }
+      engineRef.current?.selectCar(id, true);
+    },
+    [showToast],
+  );
+
+  const handleBuyCar = useCallback(
+    (id: CarId) => {
+      const w = walletRef.current;
+      const price = CAR_PRICES[id];
+      if (w.isCreator) {
+        engineRef.current?.selectCar(id, true);
+        showToast(`Unlocked ${CAR_SPECS[id].name} · ∞ Creator`);
+        return;
+      }
+      if (w.ownedCars.includes(id)) {
+        engineRef.current?.selectCar(id, true);
+        return;
+      }
+      if (w.cash < price) {
+        showToast(`Need ${formatCash(price - w.cash, false)} more for ${CAR_SPECS[id].name}`);
+        return;
+      }
+      updateWallet((prev) => ({
+        ...prev,
+        cash: Math.max(0, prev.cash - price),
+        ownedCars: Array.from(new Set([...prev.ownedCars, id])),
+      }));
+      engineRef.current?.selectCar(id, true);
+      showToast(`Purchased ${CAR_SPECS[id].name}!`);
+    },
+    [showToast, updateWallet],
+  );
+
+  const handleBuyItem = useCallback(
+    (id: RpItemId) => {
+      const item = RP_ITEM_MAP[id];
+      const w = walletRef.current;
+      if (!w.isCreator && w.cash < item.price) {
+        showToast(`Need ${formatCash(item.price - w.cash, false)} more`);
+        return;
+      }
+      updateWallet((prev) => ({
+        ...prev,
+        cash: prev.isCreator ? MAX_PLAYER_CASH : Math.max(0, prev.cash - item.price),
+        inventory: {
+          ...prev.inventory,
+          [id]: Math.min(999, (prev.inventory[id] ?? 0) + 1),
+        },
+      }));
+      showToast(
+        w.isCreator ? `Picked up ${item.name} · ∞` : `Bought ${item.name} (-$${item.price})`,
+      );
+    },
+    [showToast, updateWallet],
+  );
+
+  const handleRefillFuel = useCallback(() => {
+    const w = walletRef.current;
+    if (!w.isCreator && w.cash < FUEL_REFILL_COST) {
+      showToast(`Need $${FUEL_REFILL_COST} to fill tank`);
+      return;
+    }
+    updateWallet((prev) => ({
+      ...prev,
+      cash: prev.isCreator ? MAX_PLAYER_CASH : Math.max(0, prev.cash - FUEL_REFILL_COST),
+    }));
+    showToast(
+      w.isCreator ? 'Tank filled & tires checked · ∞' : `Tank filled (-$${FUEL_REFILL_COST})`,
+    );
+  }, [showToast, updateWallet]);
+
+  const handleWorkShift = useCallback(
+    (id: RpPlaceId) => {
+      const place = RP_PLACE_MAP[id];
+      const now = Date.now();
+      if (now < shiftEndsAt[id]) return;
+      setShiftEndsAt((prev) => ({ ...prev, [id]: now + place.shiftCooldownSec * 1000 }));
+      setNowMs(now);
+      updateWallet((prev) => ({
+        ...prev,
+        cash: prev.isCreator
+          ? MAX_PLAYER_CASH
+          : Math.min(MAX_PLAYER_CASH, prev.cash + place.shiftPay),
+      }));
+      showToast(
+        walletRef.current.isCreator
+          ? `${place.shiftLabel} Complete · ∞ Creator`
+          : `+$${place.shiftPay.toLocaleString('en-US')} · ${place.shiftLabel}`,
+      );
+    },
+    [shiftEndsAt, showToast, updateWallet],
+  );
+
+  const handleStartDelivery = useCallback(
+    (target: RpPlaceId) => {
+      engineRef.current?.setDeliveryTarget(target);
+      showToast(`Deliver groceries to ${RP_PLACE_MAP[target].name}`);
+    },
+    [showToast],
+  );
 
   const handleSelectPaint = useCallback(
     (id: CarId, idx: number) => {
@@ -400,6 +629,11 @@ export default function App() {
         setSocialOpen(true);
         return;
       }
+      if (!profile.username) {
+        showToast('Choose a unique username before playing online.');
+        setSocialOpen(true);
+        return;
+      }
       const st = engine.getPlayerNetState();
       mp.connect(
         roomId,
@@ -412,7 +646,7 @@ export default function App() {
         { x: st.x, y: st.y, z: st.z, heading: st.heading },
       );
     },
-    [profile],
+    [profile, showToast],
   );
 
   const handleLeaveRoom = useCallback(() => {
@@ -571,10 +805,28 @@ export default function App() {
                 Apex Drive Simulator
               </h1>
               <p className="text-xs sm:text-sm text-slate-200 mt-0.5 drop-shadow">
-                Farazo 910 · TrizenR · Open World, Racing &amp; Precision Parking
+                Farazo 910 · Faroza 912 · TrizenL · TrizenR
               </p>
             </div>
             <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5 sm:gap-2">
+              <div
+                className={`flex items-center gap-1 rounded-xl border px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-mono-num font-bold shadow-lg whitespace-nowrap ${
+                  wallet.isCreator
+                    ? 'border-amber-300 bg-amber-500/20 text-amber-300'
+                    : 'border-emerald-400/45 bg-slate-950/92 text-emerald-300'
+                }`}
+              >
+                <Wallet className="w-3.5 h-3.5" />
+                {wallet.isCreator ? '∞ CREATOR' : formatCash(wallet.cash, false)}
+              </div>
+              <button
+                type="button"
+                onClick={() => setRpPlaceOpen('dealership')}
+                className="flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-slate-950/92 hover:bg-slate-900 px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-amber-300 shadow-lg whitespace-nowrap transition-colors"
+              >
+                <CarFront className="w-3.5 h-3.5" />
+                Dealership
+              </button>
               <button
                 type="button"
                 onClick={() => setShopOpen(true)}
@@ -597,21 +849,27 @@ export default function App() {
           <div className="pointer-events-auto flex flex-wrap items-end justify-between gap-2 sm:gap-3">
             {/* Quick Car & Mode selector */}
             <div className="flex flex-wrap items-center gap-1.5 sm:gap-2.5">
-              <div className="flex items-center gap-1 rounded-xl bg-slate-950/85 p-1 border border-white/15">
-                {(['jesko', 'rx8'] as CarId[]).map((id) => (
-                  <button
-                    key={id}
-                    type="button"
-                    onClick={() => handleSelectCar(id)}
-                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
-                      hud.activeCarId === id
-                        ? 'bg-amber-500 text-slate-950'
-                        : 'text-slate-200 hover:bg-white/10'
-                    }`}
-                  >
-                    {CAR_SPECS[id].name}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-950/85 p-1 border border-white/15">
+                {ALL_CAR_IDS.map((id) => {
+                  const owned = wallet.isCreator || wallet.ownedCars.includes(id);
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => handleSelectCar(id)}
+                      className={`flex items-center gap-1 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-semibold transition-colors whitespace-nowrap ${
+                        hud.activeCarId === id
+                          ? 'bg-amber-500 text-slate-950'
+                          : owned
+                            ? 'text-slate-200 hover:bg-white/10'
+                            : 'text-slate-400 hover:bg-white/10'
+                      }`}
+                    >
+                      {!owned && <Lock className="w-3 h-3 text-amber-400" />}
+                      {CAR_SPECS[id].name}
+                    </button>
+                  );
+                })}
               </div>
 
               <div className="flex items-center gap-1 rounded-xl bg-slate-950/85 p-1 border border-white/15">
@@ -720,12 +978,32 @@ export default function App() {
                 garageDistanceM={hud.garageDistanceM}
                 carsMap={hud.carsMap}
                 opponentsMap={hud.opponentsMap}
+                activeDeliveryTarget={hud.activeDeliveryTarget}
                 onTapGarage={() => engineRef.current?.teleportToGarage()}
               />
             </div>
 
-            {/* Top-Center: Race HUD / Parking progress / On-Foot indicator */}
+            {/* Top-Center: Wallet, Delivery, Race HUD / Parking progress / Toast */}
             <div className="flex flex-col items-center gap-1 min-w-0">
+              {rewardToast && (
+                <div className="rounded-xl border border-emerald-400/60 bg-slate-950/95 px-3 py-1 text-[11px] sm:text-xs font-bold text-emerald-300 shadow-2xl whitespace-nowrap">
+                  {rewardToast}
+                </div>
+              )}
+
+              {hud.activeDeliveryTarget && (
+                <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-emerald-400/55 bg-slate-950/92 px-2.5 py-1 text-[10px] sm:text-[11px] font-bold text-emerald-300 whitespace-nowrap shadow-lg">
+                  <span>Deliver to {RP_PLACE_MAP[hud.activeDeliveryTarget].shortLabel}</span>
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.setDeliveryTarget(null)}
+                    className="text-slate-400 hover:text-white"
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+
               {hud.gameMode === 'race' && (
                 <RaceHudBadge
                   lap={hud.raceLap}
@@ -856,6 +1134,82 @@ export default function App() {
                   </span>
                 )}
               </button>
+
+              {/* Wallet Cash Readout */}
+              <button
+                type="button"
+                onClick={() => setRpPlaceOpen('dealership')}
+                title="View Cash & Dealership"
+                className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] sm:text-[11px] font-mono-num font-bold whitespace-nowrap shadow-lg ${
+                  wallet.isCreator
+                    ? 'border-amber-300 bg-amber-500/20 text-amber-300'
+                    : 'border-emerald-400/45 bg-slate-950/92 text-emerald-300 hover:bg-slate-800'
+                }`}
+              >
+                <Wallet className="w-3 h-3" />
+                {wallet.isCreator ? '∞' : formatCash(wallet.cash, false)}
+              </button>
+
+              {/* RP Places Quick Dropdown */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRpMenuOpen((v) => !v);
+                    setCamPanelOpen(false);
+                    setWeatherPanelOpen(false);
+                    setMoreOpen(false);
+                  }}
+                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] sm:text-[11px] font-bold whitespace-nowrap shadow-lg transition-colors ${
+                    rpMenuOpen
+                      ? 'border-emerald-300 bg-emerald-500 text-slate-950'
+                      : 'border-white/30 bg-slate-950/92 text-white hover:bg-slate-800'
+                  }`}
+                >
+                  <MapPin className="w-3.5 h-3.5 text-emerald-400" />
+                  <span className="hidden sm:inline">Places</span>
+                </button>
+                {rpMenuOpen && (
+                  <div className="absolute right-0 top-full mt-1.5 z-40 w-56 rounded-xl border border-white/25 bg-slate-950 p-2 shadow-2xl space-y-1.5">
+                    {RP_PLACES.map((pl) => {
+                      const PIcon =
+                        pl.id === 'supermarket'
+                          ? ShoppingBag
+                          : pl.id === 'dealership'
+                            ? CarFront
+                            : Coffee;
+                      return (
+                        <div
+                          key={pl.id}
+                          className="flex items-center justify-between gap-1 rounded-lg border border-white/10 bg-slate-900 px-2 py-1.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRpMenuOpen(false);
+                              setRpPlaceOpen(pl.id);
+                            }}
+                            className="flex items-center gap-1.5 text-left text-[11px] font-bold text-white hover:text-amber-300 truncate"
+                          >
+                            <PIcon className="w-3.5 h-3.5 shrink-0" style={{ color: pl.accentHex }} />
+                            <span className="truncate">{pl.shortLabel}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRpMenuOpen(false);
+                              engineRef.current?.teleportToRpPlace(pl.id);
+                            }}
+                            className="rounded bg-slate-800 hover:bg-slate-700 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 whitespace-nowrap"
+                          >
+                            Go
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
 
               {/* Garage Button */}
               <button
@@ -1303,34 +1657,48 @@ export default function App() {
               )}
             </div>
 
-            {/* Bottom-Center: Compact Digital Speedometer & RPM Bar (when driving) */}
-            {hud.inCar && (
-              <div className="flex flex-col items-center rounded-xl border border-white/30 bg-slate-950/92 px-2.5 sm:px-3.5 py-1.5 shadow-2xl min-w-[116px] sm:min-w-[152px]">
-                <div className="flex items-baseline gap-1.5 sm:gap-2">
-                  <span className="font-mono-num text-2xl sm:text-3xl font-bold leading-none text-white">
-                    {hud.speedKmh}
-                  </span>
-                  <span className="text-[9px] sm:text-[10px] font-semibold text-slate-300">km/h</span>
-                  <span className="text-slate-500">·</span>
-                  <span className="font-display text-base sm:text-lg font-bold text-amber-400 leading-none">
-                    {hud.gearDisplay}
-                  </span>
+            {/* Bottom-Center: Contextual RP Place Prompt + Compact Speedometer */}
+            <div className="flex flex-col items-center gap-1.5">
+              {hud.nearRpPlace && !rpPlaceOpen && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={() => setRpPlaceOpen(hud.nearRpPlace)}
+                  className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-500 hover:bg-emerald-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 shadow-2xl whitespace-nowrap"
+                >
+                  <MapPin className="w-3.5 h-3.5" />
+                  Enter {RP_PLACE_MAP[hud.nearRpPlace].name}
+                </button>
+              )}
+
+              {hud.inCar && (
+                <div className="flex flex-col items-center rounded-xl border border-white/30 bg-slate-950/92 px-2.5 sm:px-3.5 py-1.5 shadow-2xl min-w-[116px] sm:min-w-[152px]">
+                  <div className="flex items-baseline gap-1.5 sm:gap-2">
+                    <span className="font-mono-num text-2xl sm:text-3xl font-bold leading-none text-white">
+                      {hud.speedKmh}
+                    </span>
+                    <span className="text-[9px] sm:text-[10px] font-semibold text-slate-300">km/h</span>
+                    <span className="text-slate-500">·</span>
+                    <span className="font-display text-base sm:text-lg font-bold text-amber-400 leading-none">
+                      {hud.gearDisplay}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full transition-all duration-75"
+                      style={{
+                        width: `${Math.round(rpmRatio * 100)}%`,
+                        backgroundColor: rpmColor,
+                      }}
+                    />
+                  </div>
+                  <div className="mt-0.5 flex w-full items-center justify-between gap-2 text-[9px] sm:text-[10px] text-slate-300 whitespace-nowrap">
+                    <span>{activeSpec.name}</span>
+                    <span className="font-mono-num">{hud.rpm}</span>
+                  </div>
                 </div>
-                <div className="mt-1 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-                  <div
-                    className="h-full transition-all duration-75"
-                    style={{
-                      width: `${Math.round(rpmRatio * 100)}%`,
-                      backgroundColor: rpmColor,
-                    }}
-                  />
-                </div>
-                <div className="mt-0.5 flex w-full items-center justify-between gap-2 text-[9px] sm:text-[10px] text-slate-300 whitespace-nowrap">
-                  <span>{activeSpec.name}</span>
-                  <span className="font-mono-num">{hud.rpm}</span>
-                </div>
-              </div>
-            )}
+              )}
+            </div>
 
             {/* Bottom-Right: Pedals + Handbrake + Gear Shifter (In-Car) OR Enter Car prompt (On-Foot) */}
             {hud.inCar ? (
@@ -1452,6 +1820,10 @@ export default function App() {
         authError={authError}
         onSignInGoogle={() => void handleSignInGoogle()}
         onSignOut={() => void handleSignOut()}
+        onProfileUpdated={(next) => {
+          setProfile(next);
+          showToast(`Username @${next.displayName} claimed!`);
+        }}
         friendRelations={friendRelations}
         publicRooms={publicRooms}
         connectedRoomId={connectedRoomId}
@@ -1470,11 +1842,35 @@ export default function App() {
         activeCarId={hud.activeCarId}
         selectedPaints={selectedPaints}
         transmission={hud.transmission}
+        ownedCars={wallet.ownedCars}
+        isCreator={wallet.isCreator}
         onClose={() => setGarageOpen(false)}
         onSelectCar={handleSelectCar}
         onSelectPaint={handleSelectPaint}
         onSetTransmission={handleTransmission}
         onTeleportToGarage={() => engineRef.current?.teleportToGarage()}
+        onOpenDealership={() => setRpPlaceOpen('dealership')}
+      />
+
+      {/* Interactive RP Place Modal (Supermarket, Dealership, Café & Fuel) */}
+      <RpPlaceModal
+        placeId={rpPlaceOpen}
+        wallet={wallet}
+        activeCarId={hud.activeCarId}
+        activeDeliveryTarget={hud.activeDeliveryTarget}
+        shiftCooldownRemaining={
+          rpPlaceOpen ? Math.max(0, Math.ceil((shiftEndsAt[rpPlaceOpen] - nowMs) / 1000)) : 0
+        }
+        userSignedIn={userSignedIn}
+        onClose={() => setRpPlaceOpen(null)}
+        onTeleport={(id) => engineRef.current?.teleportToRpPlace(id)}
+        onBuyCar={handleBuyCar}
+        onDriveCar={handleSelectCar}
+        onBuyItem={handleBuyItem}
+        onRefillFuel={handleRefillFuel}
+        onWorkShift={handleWorkShift}
+        onStartDelivery={handleStartDelivery}
+        onSignInPrompt={() => setSocialOpen(true)}
       />
 
       {/* Store & Support Modal */}

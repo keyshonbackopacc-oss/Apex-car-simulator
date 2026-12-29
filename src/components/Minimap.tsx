@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
-import { GARAGE_CENTER, PARKING_BAYS, PARKING_LOT_CENTER, ROAD_SEGMENTS } from '../game/specs';
-import type { CarId, GameMode, MinimapEntity } from '../game/types';
+import { RP_PLACES } from '../game/economy';
+import { ALL_CAR_IDS, GARAGE_CENTER, PARKING_BAYS, PARKING_LOT_CENTER, ROAD_SEGMENTS } from '../game/specs';
+import type { CarId, GameMode, MinimapEntity, RpPlaceId } from '../game/types';
 
 interface MinimapProps {
   playerX: number;
@@ -12,6 +13,7 @@ interface MinimapProps {
   garageDistanceM: number;
   carsMap: Record<CarId, MinimapEntity>;
   opponentsMap: MinimapEntity[];
+  activeDeliveryTarget?: RpPlaceId | null;
   onTapGarage: () => void;
 }
 
@@ -25,6 +27,7 @@ export const Minimap: React.FC<MinimapProps> = ({
   garageDistanceM,
   carsMap,
   opponentsMap,
+  activeDeliveryTarget = null,
   onTapGarage,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -117,12 +120,48 @@ export const Minimap: React.FC<MinimapProps> = ({
     ctx.textBaseline = 'middle';
     ctx.fillText('G', gx, gy + 0.5);
 
+    // RP Place Markers (M = Supermarket, D = Dealership, C = Café & Fuel)
+    for (const pl of RP_PLACES) {
+      let rx = toX(pl.entryX);
+      let ry = toY(pl.entryZ);
+      const rd = Math.hypot(rx, ry);
+      if (rd > maxR) {
+        rx = (rx / rd) * maxR;
+        ry = (ry / rd) * maxR;
+      }
+      if (activeDeliveryTarget === pl.id) {
+        ctx.strokeStyle = '#34d399';
+        ctx.lineWidth = 2.4;
+        ctx.beginPath();
+        ctx.arc(rx, ry, 11, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.fillStyle = pl.accentHex;
+      ctx.beginPath();
+      ctx.arc(rx, ry, 7.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 9px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(pl.radarLetter, rx, ry + 0.5);
+    }
+
     // Draw parked / inactive cars
-    (['jesko', 'rx8'] as CarId[]).forEach((id) => {
+    const carDotColor: Record<CarId, string> = {
+      jesko: '#dc2626',
+      faroza912: '#3b82f6',
+      trizenl: '#cbd5e1',
+      rx8: '#ef4444',
+    };
+    ALL_CAR_IDS.forEach((id) => {
       const c = carsMap[id];
       if (!c) return;
       if (inCar && c.active) return;
-      ctx.fillStyle = id === 'jesko' ? '#f8fafc' : '#ef4444';
+      ctx.fillStyle = carDotColor[id];
       ctx.beginPath();
       ctx.arc(toX(c.x), toY(c.z), 3.6, 0, Math.PI * 2);
       ctx.fill();
@@ -163,7 +202,7 @@ export const Minimap: React.FC<MinimapProps> = ({
     ctx.restore();
 
     ctx.restore();
-  }, [playerX, playerZ, playerHeading, inCar, gameMode, parkingIndex, carsMap, opponentsMap]);
+  }, [playerX, playerZ, playerHeading, inCar, gameMode, parkingIndex, carsMap, opponentsMap, activeDeliveryTarget]);
 
   return (
     <div

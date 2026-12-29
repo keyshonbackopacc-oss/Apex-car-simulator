@@ -14,6 +14,9 @@ service cloud.firestore {
     function isVerified() {
       return isSignedIn() && request.auth.token.email_verified == true;
     }
+    function isCreator() {
+      return isVerified() && request.auth.token.email == 'lucaskazex@gmail.com';
+    }
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -27,13 +30,23 @@ service cloud.firestore {
     // --- Validation Blueprints ---
     function isValidPlayerProfile(data, targetUid) {
       return data.keys().hasAll(['uid', 'displayName', 'friendCode', 'preferredCar', 'wins', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'friendCode', 'preferredCar', 'wins', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'username', 'friendCode', 'preferredCar', 'wins', 'updatedAt'])
         && data.uid is string && data.uid == targetUid && data.uid == request.auth.uid
         && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 32
+        && (!('username' in data) || (data.username is string && data.username.size() >= 3 && data.username.size() <= 16 && data.username.matches('^[a-z0-9_]+$')))
         && data.friendCode is string && data.friendCode.size() >= 6 && data.friendCode.size() <= 10 && data.friendCode.matches('^[A-Z0-9]+$')
-        && data.preferredCar in ['jesko', 'rx8']
+        && data.preferredCar in ['jesko', 'rx8', 'faroza912', 'trizenl']
         && data.wins is int && data.wins >= 0 && data.wins <= 100000
         && data.updatedAt == request.time;
+    }
+
+    function isValidUsername(data, slug) {
+      return data.keys().hasAll(['slug', 'displayName', 'uid', 'createdAt'])
+        && data.keys().hasOnly(['slug', 'displayName', 'uid', 'createdAt'])
+        && data.slug is string && data.slug == slug && slug.size() >= 3 && slug.size() <= 16 && slug.matches('^[a-z0-9_]+$')
+        && data.displayName is string && data.displayName.size() >= 3 && data.displayName.size() <= 16 && data.displayName.matches('^[a-zA-Z0-9_]+$')
+        && data.uid is string && data.uid == request.auth.uid
+        && data.createdAt == request.time;
     }
 
     function isValidPrivateInfo(data, targetUid) {
@@ -96,13 +109,42 @@ service cloud.firestore {
     match /players/{uid} {
       allow get: if isSignedIn() && isValidId(uid);
       allow list: if false;
-      allow create: if isVerified() && isValidId(uid) && uid == request.auth.uid && isValidPlayerProfile(incoming(), uid) && incoming().wins == 0;
-      allow update: if isVerified() && isValidId(uid) && uid == request.auth.uid && isValidPlayerProfile(incoming(), uid)
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredCar', 'wins', 'updatedAt'])
+      allow create: if isVerified() && isValidId(uid) && uid == request.auth.uid
+        && isValidPlayerProfile(incoming(), uid)
+        && !('username' in incoming())
+        && incoming().wins == 0;
+      allow update: if isVerified() && isValidId(uid) && uid == request.auth.uid
+        && isValidPlayerProfile(incoming(), uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'username', 'preferredCar', 'wins', 'updatedAt'])
         && incoming().friendCode == existing().friendCode
         && incoming().wins >= existing().wins
-        && incoming().wins <= existing().wins + 1;
+        && incoming().wins <= existing().wins + 1
+        && (
+          ('username' in existing()
+            && incoming().username == existing().username
+            && incoming().displayName == existing().displayName)
+          || (!('username' in existing())
+            && !('username' in incoming()))
+          || (!('username' in existing())
+            && 'username' in incoming()
+            && getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.uid == request.auth.uid
+            && getAfter(/databases/$(database)/documents/usernames/$(incoming().username)).data.displayName == incoming().displayName)
+        );
       allow delete: if false;
+    }
+
+    function isValidWallet(data, targetUid) {
+      return data.keys().hasAll(['uid', 'cash', 'isCreator', 'ownedCars', 'inventory', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'cash', 'isCreator', 'ownedCars', 'inventory', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == targetUid && data.uid == request.auth.uid
+        && data.cash is int && data.cash >= 0 && data.cash <= 10000000
+        && data.isCreator is bool
+        && data.ownedCars is list && data.ownedCars.size() >= 1 && data.ownedCars.size() <= 4
+        && data.ownedCars.hasOnly(['jesko', 'rx8', 'faroza912', 'trizenl'])
+        && data.inventory is map
+        && data.inventory.keys().hasOnly(['groceries', 'water', 'snacks', 'energy', 'espresso', 'pastry', 'wash_kit', 'flowers'])
+        && data.createdAt is timestamp
+        && data.updatedAt == request.time;
     }
 
     // --- Private User PII (Owner Only) ---
@@ -114,11 +156,51 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    // --- Private RP Economy Wallet (Owner Only, Anti-Cheat Capped, Creator Infinite) ---
+    match /users/{uid}/economy/{docId} {
+      allow get: if isSignedIn() && isValidId(uid) && docId == 'wallet' && uid == request.auth.uid;
+      allow list: if false;
+      allow create: if isVerified() && isValidId(uid) && docId == 'wallet' && uid == request.auth.uid
+        && isValidWallet(incoming(), uid)
+        && incoming().createdAt == request.time
+        && (
+          isCreator()
+          || (
+            incoming().isCreator == false
+            && incoming().cash == 2500
+            && incoming().ownedCars.size() == 1
+            && incoming().ownedCars.hasOnly(['rx8'])
+            && incoming().inventory.size() == 0
+          )
+        );
+      allow update: if isVerified() && isValidId(uid) && docId == 'wallet' && uid == request.auth.uid
+        && isValidWallet(incoming(), uid)
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['cash', 'isCreator', 'ownedCars', 'inventory', 'updatedAt'])
+        && (
+          isCreator()
+          || (
+            incoming().isCreator == false
+            && existing().isCreator == false
+            && incoming().cash <= existing().cash + 15000
+          )
+        );
+      allow delete: if false;
+    }
+
     // --- Friend Code Lookup (exact-match get only, no scraping) ---
     match /friendCodes/{code} {
       allow get: if isSignedIn() && code.size() >= 6 && code.size() <= 10 && code.matches('^[A-Z0-9]+$');
       allow list: if false;
       allow create: if isVerified() && isValidFriendCode(incoming(), code) && !exists(/databases/$(database)/documents/friendCodes/$(code));
+      allow update, delete: if false;
+    }
+
+    // --- Globally Unique Online Usernames (exact-match get, immutable create-once) ---
+    match /usernames/{slug} {
+      allow get: if isSignedIn() && slug.size() >= 3 && slug.size() <= 16 && slug.matches('^[a-z0-9_]+$');
+      allow list: if false;
+      allow create: if isVerified() && isValidUsername(incoming(), slug) && !exists(/databases/$(database)/documents/usernames/$(slug));
       allow update, delete: if false;
     }
 

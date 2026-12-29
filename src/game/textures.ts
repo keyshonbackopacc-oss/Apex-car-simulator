@@ -17,9 +17,22 @@ export interface ProceduralTexturePack {
   smokePuffMap: THREE.CanvasTexture;
   jeskoGaugeMap: THREE.CanvasTexture;
   rx8GaugeMap: THREE.CanvasTexture;
+  farozaGaugeMap: THREE.CanvasTexture;
+  trizenlGaugeMap: THREE.CanvasTexture;
   jeskoPlateMap: THREE.CanvasTexture;
   rx8PlateMap: THREE.CanvasTexture;
+  farozaPlateMap: THREE.CanvasTexture;
+  trizenlPlateMap: THREE.CanvasTexture;
   mistCardMap: THREE.CanvasTexture;
+  honeycombMap: THREE.CanvasTexture;
+  tireTreadMap: THREE.CanvasTexture;
+  brakeRotorMap: THREE.CanvasTexture;
+  taillightHaloMap: THREE.CanvasTexture;
+  headlightProjMap: THREE.CanvasTexture;
+  brushedMetalMap: THREE.CanvasTexture;
+  supermarketSignMap: THREE.CanvasTexture;
+  dealershipSignMap: THREE.CanvasTexture;
+  cafeSignMap: THREE.CanvasTexture;
   createTiledAsphalt: (worldW: number, worldL: number) => THREE.CanvasTexture;
   createTiledRoughness: (worldW: number, worldL: number) => THREE.CanvasTexture;
   dispose: () => void;
@@ -368,54 +381,64 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   garageSignMap.wrapS = THREE.ClampToEdgeWrapping;
   garageSignMap.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 12. High-Contrast Misty Overcast Mountain Sky Dome (drives razor-sharp tree & sky reflections on paint & puddles!)
+  // 12. High-Contrast Automotive-Reflection Sky Dome (razor-sharp overcast softbox + pine horizon + wet road bounce)
   const [skyC, skyCtx] = makeCanvas(1024, 512);
   const sg = skyCtx.createLinearGradient(0, 0, 0, 512);
-  sg.addColorStop(0.0, '#8d9aa6');    // cool silver zenith
-  sg.addColorStop(0.2, '#bcc7d1');    // pale overcast mid-sky
-  sg.addColorStop(0.36, '#e2e9ef');   // bright cloudy diffuse glow
-  sg.addColorStop(0.455, '#f6f9fb');  // crisp blown-out white mist band (creates liquid-gloss car highlights!)
-  sg.addColorStop(0.505, '#fcfdfe');  // radiant fog core at horizon
-  sg.addColorStop(0.53, '#727e82');   // crisp dark pine/cliff reflection line
-  sg.addColorStop(0.585, '#2b3135');  // rich dark wet asphalt/foliage contrast for car flanks
-  sg.addColorStop(0.72, '#1c2023');   // deep ground shadow underside
-  sg.addColorStop(1.0, '#101214');
+  sg.addColorStop(0.0, '#7c8b99');    // deep cool silver zenith
+  sg.addColorStop(0.16, '#b8c5d1');   // luminous overcast upper sky
+  sg.addColorStop(0.32, '#e8eff5');   // bright softbox cloud canopy
+  sg.addColorStop(0.435, '#ffffff');  // pure radiant highlight strip (liquid-chrome clearcoat wrap!)
+  sg.addColorStop(0.495, '#f2f6fa');  // bright misty horizon core
+  sg.addColorStop(0.525, '#465252');  // dark pine/ridge contrast band (carves curves across flanks!)
+  sg.addColorStop(0.565, '#1d2326');  // deep dark wet road/forest band
+  sg.addColorStop(0.68, '#14181b');   // rich ground shadow reflection
+  sg.addColorStop(1.0, '#0a0c0e');
   skyCtx.fillStyle = sg;
   skyCtx.fillRect(0, 0, 1024, 512);
 
-  // Bright diffused misty sun break punching high specular reflections onto curved clearcoat
-  const sunX = 680;
-  const sunY = 198;
-  const sunGrad = skyCtx.createRadialGradient(sunX, sunY, 18, sunX, sunY, 290);
-  sunGrad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-  sunGrad.addColorStop(0.26, 'rgba(248, 251, 254, 0.72)');
-  sunGrad.addColorStop(0.6, 'rgba(218, 228, 236, 0.25)');
-  sunGrad.addColorStop(1.0, 'rgba(218, 228, 236, 0)');
-  skyCtx.fillStyle = sunGrad;
-  skyCtx.fillRect(0, 0, 1024, 512);
-
-  // Crisp subtle pine-tree silhouette band right on the horizon reflection line
-  // so curved crimson clearcoat & standing water puddles catch realistic dark tree reflections!
-  skyCtx.fillStyle = 'rgba(38, 46, 44, 0.58)';
-  for (let x = 0; x < 1024; x += 9) {
-    const h = 8 + Math.abs(Math.sin(x * 0.043)) * 18 + (x % 3 === 0 ? 12 : 0) + Math.random() * 14;
+  // Two bright elongated overcast sky breaks acting like giant studio softboxes over curved fenders
+  for (const [sx, sy, rw, rh, alpha] of [
+    [680, 178, 300, 95, 1.0],
+    [220, 152, 230, 68, 0.82],
+    [510, 96, 360, 54, 0.72],
+  ] as const) {
+    skyCtx.save();
+    skyCtx.translate(sx, sy);
+    skyCtx.scale(1, rh / rw);
+    const sunGrad = skyCtx.createRadialGradient(0, 0, rw * 0.08, 0, 0, rw);
+    sunGrad.addColorStop(0.0, `rgba(255, 255, 255, ${alpha})`);
+    sunGrad.addColorStop(0.32, `rgba(244, 249, 254, ${alpha * 0.68})`);
+    sunGrad.addColorStop(0.7, `rgba(205, 218, 230, ${alpha * 0.18})`);
+    sunGrad.addColorStop(1.0, 'rgba(205, 218, 230, 0)');
+    skyCtx.fillStyle = sunGrad;
     skyCtx.beginPath();
-    skyCtx.moveTo(x - 6, 266);
-    skyCtx.lineTo(x, 266 - h);
-    skyCtx.lineTo(x + 6, 266);
+    skyCtx.arc(0, 0, rw, 0, Math.PI * 2);
+    skyCtx.fill();
+    skyCtx.restore();
+  }
+
+  // Crisp subtle conifer silhouette band right along the reflection equator
+  // so liquid-gloss crimson/silver fenders reflect authentic trees and mountain cliffs!
+  skyCtx.fillStyle = 'rgba(22, 30, 28, 0.78)';
+  for (let x = 0; x < 1024; x += 8) {
+    const h = 10 + Math.abs(Math.sin(x * 0.039)) * 24 + (x % 3 === 0 ? 15 : 0) + Math.random() * 14;
+    skyCtx.beginPath();
+    skyCtx.moveTo(x - 6, 272);
+    skyCtx.lineTo(x, 272 - h);
+    skyCtx.lineTo(x + 6, 272);
     skyCtx.closePath();
     skyCtx.fill();
   }
 
-  // Layered misty overcast stratus cloud wisps
-  for (let i = 0; i < 68; i++) {
+  // Layered misty overcast stratus cloud wisps with subtle darker cloud bellies for reflection depth
+  for (let i = 0; i < 72; i++) {
     const cx = Math.random() * 1024;
-    const cy = 60 + Math.random() * 170;
-    const cw = 90 + Math.random() * 215;
-    const ch = 12 + Math.random() * 34;
-    const bright = Math.random() > 0.36;
+    const cy = 50 + Math.random() * 175;
+    const cw = 90 + Math.random() * 220;
+    const ch = 11 + Math.random() * 30;
+    const bright = Math.random() > 0.38;
     const cg = skyCtx.createRadialGradient(cx, cy, 4, cx, cy, cw);
-    cg.addColorStop(0, bright ? 'rgba(255, 255, 255, 0.58)' : 'rgba(104, 118, 130, 0.28)');
+    cg.addColorStop(0, bright ? 'rgba(255, 255, 255, 0.65)' : 'rgba(66, 80, 94, 0.38)');
     cg.addColorStop(1, 'rgba(210, 220, 228, 0)');
     skyCtx.save();
     skyCtx.translate(cx, cy);
@@ -431,14 +454,40 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   skyDomeMap.wrapS = THREE.RepeatWrapping;
   skyDomeMap.wrapT = THREE.ClampToEdgeWrapping;
 
-  // 13. Soft radial contact shadow under vehicles
+  // 13. Heavy Grounded Chassis + Four-Wheel Contact Shadow (prevents floating!)
   const [csC, csCtx] = makeCanvas(256, 256);
-  const csg = csCtx.createRadialGradient(128, 128, 18, 128, 128, 122);
-  csg.addColorStop(0.0, 'rgba(0, 0, 0, 0.82)');
-  csg.addColorStop(0.55, 'rgba(0, 0, 0, 0.42)');
-  csg.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
-  csCtx.fillStyle = csg;
+  csCtx.clearRect(0, 0, 256, 256);
+  // Soft outer ambient shadow aura
+  const outer = csCtx.createRadialGradient(128, 128, 30, 128, 128, 124);
+  outer.addColorStop(0.0, 'rgba(0, 0, 0, 0.65)');
+  outer.addColorStop(0.65, 'rgba(0, 0, 0, 0.32)');
+  outer.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+  csCtx.fillStyle = outer;
   csCtx.fillRect(0, 0, 256, 256);
+  // Crisp dark underbody occlusion rectangle
+  csCtx.save();
+  csCtx.filter = 'blur(8px)';
+  csCtx.fillStyle = 'rgba(0, 0, 0, 0.88)';
+  csCtx.beginPath();
+  csCtx.roundRect(54, 34, 148, 188, 34);
+  csCtx.fill();
+  csCtx.restore();
+  // Four tight tire-to-asphalt contact pools
+  for (const [wx, wy] of [
+    [60, 62],
+    [196, 62],
+    [60, 194],
+    [196, 194],
+  ] as const) {
+    const wg = csCtx.createRadialGradient(wx, wy, 4, wx, wy, 28);
+    wg.addColorStop(0.0, 'rgba(0, 0, 0, 0.96)');
+    wg.addColorStop(0.6, 'rgba(0, 0, 0, 0.55)');
+    wg.addColorStop(1.0, 'rgba(0, 0, 0, 0.0)');
+    csCtx.fillStyle = wg;
+    csCtx.beginPath();
+    csCtx.arc(wx, wy, 28, 0, Math.PI * 2);
+    csCtx.fill();
+  }
   const contactShadowMap = configureTex(csC, true, 1);
   contactShadowMap.wrapS = THREE.ClampToEdgeWrapping;
   contactShadowMap.wrapT = THREE.ClampToEdgeWrapping;
@@ -519,6 +568,30 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   };
   const jeskoPlateMap = makePlate('APEX 910');
   const rx8PlateMap = makePlate('TRIZEN R');
+  const farozaPlateMap = makePlate('FAR 912');
+  const trizenlPlateMap = makePlate('TRZ L99');
+
+  const makeGauge = (title: string, sub: string, accent: string): THREE.CanvasTexture => {
+    const [gc, gctx] = makeCanvas(512, 160);
+    gctx.fillStyle = '#090d14';
+    gctx.fillRect(0, 0, 512, 160);
+    gctx.strokeStyle = accent;
+    gctx.lineWidth = 4;
+    gctx.strokeRect(6, 6, 500, 148);
+    gctx.fillStyle = '#f8fafc';
+    gctx.font = 'bold 44px monospace';
+    gctx.textAlign = 'center';
+    gctx.fillText(title, 256, 84);
+    gctx.fillStyle = accent;
+    gctx.font = 'bold 20px monospace';
+    gctx.fillText(sub, 256, 126);
+    const t = configureTex(gc, true, aniso);
+    t.wrapS = THREE.ClampToEdgeWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    return t;
+  };
+  const farozaGaugeMap = makeGauge('FAROZA 912', '420 HP  ·  TWIN-TURBO I6', '#38bdf8');
+  const trizenlGaugeMap = makeGauge('TRIZEN-L', '600 HP  ·  AWD TWIN-TURBO', '#f97316');
 
   // 18. Soft feathered ground mist cloud card for atmospheric mountain fog
   const [mc, mctx] = makeCanvas(256, 128);
@@ -531,6 +604,217 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   const mistCardMap = configureTex(mc, true, 1);
   mistCardMap.wrapS = THREE.ClampToEdgeWrapping;
   mistCardMap.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 19. Crisp Hexagonal Honeycomb Grille Mesh (rear engine vents & front intakes)
+  const [hcC, hcCtx] = makeCanvas(256, 128);
+  hcCtx.fillStyle = '#050608';
+  hcCtx.fillRect(0, 0, 256, 128);
+  const hexR = 9;
+  const dx = hexR * 1.5;
+  const dy = hexR * Math.sqrt(3);
+  hcCtx.strokeStyle = '#3b424c';
+  hcCtx.lineWidth = 2.4;
+  for (let col = -1; col < 256 / dx + 2; col++) {
+    for (let row = -1; row < 128 / dy + 2; row++) {
+      const cx = col * dx;
+      const cy = row * dy + (col % 2 === 0 ? 0 : dy / 2);
+      hcCtx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i;
+        const px = cx + Math.cos(a) * (hexR - 1);
+        const py = cy + Math.sin(a) * (hexR - 1);
+        if (i === 0) hcCtx.moveTo(px, py);
+        else hcCtx.lineTo(px, py);
+      }
+      hcCtx.closePath();
+      hcCtx.stroke();
+    }
+  }
+  const honeycombMap = configureTex(hcC, true, aniso, 2.2, 1.2);
+
+  // 20. Contoured Tire Tread & Sidewall Texture (subtle performance sipes & deep grooves)
+  const [ttC, ttCtx] = makeCanvas(256, 256);
+  ttCtx.fillStyle = '#181a1f';
+  ttCtx.fillRect(0, 0, 256, 256);
+  // Subtle rubber grain
+  for (let i = 0; i < 12000; i++) {
+    const v = 18 + Math.floor(Math.random() * 20);
+    ttCtx.fillStyle = `rgb(${v},${v + 1},${v + 3})`;
+    ttCtx.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+  }
+  // Circumferential wet-grip drainage channels
+  ttCtx.fillStyle = '#090a0c';
+  for (const gx of [86, 114, 142, 170]) {
+    ttCtx.fillRect(gx - 3, 0, 6, 256);
+  }
+  // Angled shoulder sipes
+  ttCtx.strokeStyle = '#0b0d10';
+  ttCtx.lineWidth = 4;
+  for (let y = -16; y < 280; y += 18) {
+    ttCtx.beginPath();
+    ttCtx.moveTo(52, y);
+    ttCtx.lineTo(84, y + 10);
+    ttCtx.moveTo(204, y);
+    ttCtx.lineTo(172, y + 10);
+    ttCtx.moveTo(88, y + 8);
+    ttCtx.lineTo(112, y);
+    ttCtx.moveTo(168, y + 8);
+    ttCtx.lineTo(144, y);
+    ttCtx.stroke();
+  }
+  const tireTreadMap = configureTex(ttC, true, aniso, 4, 1);
+
+  // 21. Cross-Drilled & Slotted Brushed Steel Brake Rotor
+  const [brC, brCtx] = makeCanvas(256, 256);
+  brCtx.fillStyle = '#12151a';
+  brCtx.fillRect(0, 0, 256, 256);
+  const bg = brCtx.createRadialGradient(128, 128, 38, 128, 128, 124);
+  bg.addColorStop(0.0, '#1e242c');
+  bg.addColorStop(0.36, '#262d36');
+  bg.addColorStop(0.4, '#8d96a1');
+  bg.addColorStop(0.68, '#b6bec8');
+  bg.addColorStop(0.95, '#7e8690');
+  bg.addColorStop(1.0, '#363c44');
+  brCtx.fillStyle = bg;
+  brCtx.beginPath();
+  brCtx.arc(128, 128, 124, 0, Math.PI * 2);
+  brCtx.fill();
+  // Fine radial brushed wear rings
+  brCtx.strokeStyle = 'rgba(55, 62, 72, 0.25)';
+  brCtx.lineWidth = 1.5;
+  for (let r = 56; r < 118; r += 4) {
+    brCtx.beginPath();
+    brCtx.arc(128, 128, r, 0, Math.PI * 2);
+    brCtx.stroke();
+  }
+  // Cross-drilled holes + diagonal slots
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    for (let h = 0; h < 3; h++) {
+      const hr = 64 + h * 19;
+      const ha = a + h * 0.08;
+      brCtx.fillStyle = '#111419';
+      brCtx.beginPath();
+      brCtx.arc(128 + Math.cos(ha) * hr, 128 + Math.sin(ha) * hr, 3.6, 0, Math.PI * 2);
+      brCtx.fill();
+    }
+    brCtx.strokeStyle = '#262c34';
+    brCtx.lineWidth = 3;
+    const sa = a + Math.PI / 12;
+    brCtx.beginPath();
+    brCtx.moveTo(128 + Math.cos(sa) * 58, 128 + Math.sin(sa) * 58);
+    brCtx.lineTo(128 + Math.cos(sa + 0.16) * 116, 128 + Math.sin(sa + 0.16) * 116);
+    brCtx.stroke();
+  }
+  // Dark anodized aluminum hat & mounting bolts
+  brCtx.fillStyle = '#1f252e';
+  brCtx.beginPath();
+  brCtx.arc(128, 128, 48, 0, Math.PI * 2);
+  brCtx.fill();
+  brCtx.fillStyle = '#cbd5e1';
+  for (let i = 0; i < 10; i++) {
+    const a = (i / 10) * Math.PI * 2;
+    brCtx.beginPath();
+    brCtx.arc(128 + Math.cos(a) * 40, 128 + Math.sin(a) * 40, 2.4, 0, Math.PI * 2);
+    brCtx.fill();
+  }
+  const brakeRotorMap = configureTex(brC, true, aniso);
+  brakeRotorMap.wrapS = THREE.ClampToEdgeWrapping;
+  brakeRotorMap.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 22. Recessed Optical Halo Taillight Lens (dark chrome housing + white inner ring + glowing crimson halo!)
+  const [tlC, tlCtx] = makeCanvas(256, 256);
+  tlCtx.fillStyle = '#07080b';
+  tlCtx.fillRect(0, 0, 256, 256);
+  const tg = tlCtx.createRadialGradient(128, 128, 8, 128, 128, 122);
+  tg.addColorStop(0.0, '#d8e4f0');
+  tg.addColorStop(0.18, '#667585');
+  tg.addColorStop(0.32, '#161b22');
+  tg.addColorStop(0.58, '#28080b');
+  tg.addColorStop(0.76, '#ff2626');
+  tg.addColorStop(0.88, '#b91c1c');
+  tg.addColorStop(0.95, '#6b7280');
+  tg.addColorStop(1.0, '#0a0b0e');
+  tlCtx.fillStyle = tg;
+  tlCtx.beginPath();
+  tlCtx.arc(128, 128, 122, 0, Math.PI * 2);
+  tlCtx.fill();
+  // Inner crisp white/silver reflector ring matching hypercar inspiration photo
+  tlCtx.strokeStyle = 'rgba(232, 240, 250, 0.85)';
+  tlCtx.lineWidth = 6;
+  tlCtx.beginPath();
+  tlCtx.arc(128, 128, 46, 0, Math.PI * 2);
+  tlCtx.stroke();
+  const taillightHaloMap = configureTex(tlC, true, aniso);
+  taillightHaloMap.wrapS = THREE.ClampToEdgeWrapping;
+  taillightHaloMap.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 23. Dual Vertical Stacked LED Projector Headlight Lens (matching silver hypercar inspiration photo)
+  const [hlC, hlCtx] = makeCanvas(128, 256);
+  hlCtx.fillStyle = '#181e28';
+  hlCtx.fillRect(0, 0, 128, 256);
+  hlCtx.strokeStyle = '#64748b';
+  hlCtx.lineWidth = 8;
+  hlCtx.strokeRect(4, 4, 120, 248);
+  // Two crisp vertical optical projector pods
+  for (const py of [76, 178]) {
+    const pg = hlCtx.createRadialGradient(64, py, 6, 64, py, 44);
+    pg.addColorStop(0.0, '#ffffff');
+    pg.addColorStop(0.38, '#e0f2fe');
+    pg.addColorStop(0.62, '#60a5fa');
+    pg.addColorStop(0.8, '#1e293b');
+    pg.addColorStop(1.0, '#0f172a');
+    hlCtx.fillStyle = pg;
+    hlCtx.beginPath();
+    hlCtx.arc(64, py, 44, 0, Math.PI * 2);
+    hlCtx.fill();
+    hlCtx.strokeStyle = 'rgba(255,255,255,0.85)';
+    hlCtx.lineWidth = 4;
+    hlCtx.beginPath();
+    hlCtx.arc(64, py, 34, 0, Math.PI * 2);
+    hlCtx.stroke();
+  }
+  // Sharp vertical DRL accent bar
+  hlCtx.fillStyle = '#f8fafc';
+  hlCtx.fillRect(102, 24, 10, 208);
+  const headlightProjMap = configureTex(hlC, true, aniso);
+  headlightProjMap.wrapS = THREE.ClampToEdgeWrapping;
+  headlightProjMap.wrapT = THREE.ClampToEdgeWrapping;
+
+  // 24. Fine Brushed Satin Aluminum / Titanium Texture
+  const [bm2C, bm2Ctx] = makeCanvas(256, 256);
+  bm2Ctx.fillStyle = '#c5ccd4';
+  bm2Ctx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y++) {
+    const v = 180 + Math.floor(Math.random() * 44);
+    bm2Ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
+    bm2Ctx.fillRect(0, y, 256, 1);
+  }
+  const brushedMetalMap = configureTex(bm2C, true, aniso, 2, 2);
+
+  // 25. Crisp RP Place Fascia Signs (Supermarket, Car Dealership, Café & Fuel)
+  const makeRpSign = (title: string, subtitle: string, bgHex: string, accentHex: string): THREE.CanvasTexture => {
+    const [sc, sctx] = makeCanvas(1024, 192);
+    sctx.fillStyle = bgHex;
+    sctx.fillRect(0, 0, 1024, 192);
+    sctx.fillStyle = accentHex;
+    sctx.fillRect(0, 172, 1024, 20);
+    sctx.fillStyle = '#f8fafc';
+    sctx.font = 'bold 68px "Chakra Petch", sans-serif';
+    sctx.textAlign = 'center';
+    sctx.textBaseline = 'middle';
+    sctx.fillText(title, 512, 76);
+    sctx.fillStyle = accentHex;
+    sctx.font = 'bold 28px sans-serif';
+    sctx.fillText(subtitle, 512, 134);
+    const t = configureTex(sc, true, aniso);
+    t.wrapS = THREE.ClampToEdgeWrapping;
+    t.wrapT = THREE.ClampToEdgeWrapping;
+    return t;
+  };
+  const supermarketSignMap = makeRpSign('APEX FRESH MARKET', 'GROCERIES  ·  SNACKS  ·  DELIVERY JOBS', '#0b1c17', '#10b981');
+  const dealershipSignMap = makeRpSign('APEX MOTORS', 'EXOTIC & TUNER SHOWROOM', '#111318', '#f59e0b');
+  const cafeSignMap = makeRpSign('SUMMIT CAFÉ & FUEL', 'ESPRESSO  ·  BAKERY  ·  24H FUEL', '#0c1824', '#38bdf8');
 
   const all = [
     asphaltMap,
@@ -549,9 +833,22 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     smokePuffMap,
     jeskoGaugeMap,
     rx8GaugeMap,
+    farozaGaugeMap,
+    trizenlGaugeMap,
     jeskoPlateMap,
     rx8PlateMap,
+    farozaPlateMap,
+    trizenlPlateMap,
     mistCardMap,
+    honeycombMap,
+    tireTreadMap,
+    brakeRotorMap,
+    taillightHaloMap,
+    headlightProjMap,
+    brushedMetalMap,
+    supermarketSignMap,
+    dealershipSignMap,
+    cafeSignMap,
   ];
 
   return {
@@ -571,9 +868,22 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     smokePuffMap,
     jeskoGaugeMap,
     rx8GaugeMap,
+    farozaGaugeMap,
+    trizenlGaugeMap,
     jeskoPlateMap,
     rx8PlateMap,
+    farozaPlateMap,
+    trizenlPlateMap,
     mistCardMap,
+    honeycombMap,
+    tireTreadMap,
+    brakeRotorMap,
+    taillightHaloMap,
+    headlightProjMap,
+    brushedMetalMap,
+    supermarketSignMap,
+    dealershipSignMap,
+    cafeSignMap,
     createTiledAsphalt,
     createTiledRoughness,
     dispose: () => {

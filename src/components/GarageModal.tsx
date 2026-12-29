@@ -1,6 +1,7 @@
 import React from 'react';
-import { X } from 'lucide-react';
-import { CAR_SPECS } from '../game/specs';
+import { Lock, X } from 'lucide-react';
+import { CAR_PRICES, formatCash } from '../game/economy';
+import { ALL_CAR_IDS, CAR_SPECS } from '../game/specs';
 import type { CarId, TransmissionMode } from '../game/types';
 import { AdBanner } from './AdBanner';
 
@@ -9,11 +10,14 @@ interface GarageModalProps {
   activeCarId: CarId;
   selectedPaints: Record<CarId, number>;
   transmission: TransmissionMode;
+  ownedCars?: CarId[];
+  isCreator?: boolean;
   onClose: () => void;
   onSelectCar: (id: CarId) => void;
   onSelectPaint: (id: CarId, index: number) => void;
   onSetTransmission: (m: TransmissionMode) => void;
   onTeleportToGarage: () => void;
+  onOpenDealership?: () => void;
 }
 
 export const GarageModal: React.FC<GarageModalProps> = ({
@@ -21,11 +25,14 @@ export const GarageModal: React.FC<GarageModalProps> = ({
   activeCarId,
   selectedPaints,
   transmission,
+  ownedCars = ['rx8'],
+  isCreator = false,
   onClose,
   onSelectCar,
   onSelectPaint,
   onSetTransmission,
   onTeleportToGarage,
+  onOpenDealership,
 }) => {
   if (!open) return null;
 
@@ -66,30 +73,55 @@ export const GarageModal: React.FC<GarageModalProps> = ({
 
         {/* Car cards */}
         <div className="grid grid-cols-2 gap-3 mb-4">
-          {(['jesko', 'rx8'] as CarId[]).map((id) => {
+          {ALL_CAR_IDS.map((id) => {
             const spec = CAR_SPECS[id];
             const selected = activeCarId === id;
+            const owned = isCreator || ownedCars.includes(id);
+            const price = CAR_PRICES[id];
             const paintHex = spec.paints[selectedPaints[id] ?? 0]?.hex || spec.defaultPaint;
             return (
               <button
                 key={id}
                 type="button"
-                onClick={() => onSelectCar(id)}
+                onClick={() => {
+                  if (owned) {
+                    onSelectCar(id);
+                  } else {
+                    onClose();
+                    onOpenDealership?.();
+                  }
+                }}
                 className={`text-left rounded-xl p-4 border transition-all ${
                   selected
                     ? 'border-amber-400 bg-slate-900'
-                    : 'border-white/10 bg-slate-900/50 hover:border-white/25'
+                    : owned
+                      ? 'border-white/10 bg-slate-900/50 hover:border-white/25'
+                      : 'border-amber-500/30 bg-slate-900/35 hover:border-amber-400/60'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2 mb-1">
                   <span className="text-xs font-medium text-slate-400">{spec.brand}</span>
-                  <span
-                    className="w-4 h-4 rounded-full border border-white/40"
-                    style={{ backgroundColor: paintHex }}
-                  />
+                  <div className="flex items-center gap-1.5">
+                    {!owned ? (
+                      <span className="flex items-center gap-1 rounded bg-amber-500/20 border border-amber-400/40 px-1.5 py-0.5 text-[10px] font-bold text-amber-300 font-mono-num">
+                        <Lock className="w-2.5 h-2.5" />
+                        {formatCash(price, false)}
+                      </span>
+                    ) : isCreator ? (
+                      <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                        ∞
+                      </span>
+                    ) : null}
+                    <span
+                      className="w-4 h-4 rounded-full border border-white/40"
+                      style={{ backgroundColor: paintHex }}
+                    />
+                  </div>
                 </div>
                 <div className="font-display text-xl font-bold text-white mb-1">{spec.name}</div>
-                <div className="text-xs text-slate-400 mb-3">{spec.subtitle}</div>
+                <div className="text-xs text-slate-400 mb-3">
+                  {owned ? spec.subtitle : 'Buy at Apex Motors Dealership'}
+                </div>
                 <div className="flex items-center gap-3 text-xs font-mono-num text-slate-200">
                   <span>{spec.horsepower} HP</span>
                   <span className="text-slate-600">·</span>

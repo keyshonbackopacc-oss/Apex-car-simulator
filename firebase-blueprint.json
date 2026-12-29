@@ -7,8 +7,9 @@
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "displayName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "username": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
         "friendCode": { "type": "string", "minLength": 6, "maxLength": 10, "pattern": "^[A-Z0-9]+$" },
-        "preferredCar": { "type": "string", "enum": ["jesko", "rx8"] },
+        "preferredCar": { "type": "string", "enum": ["jesko", "rx8", "faroza912", "trizenl"] },
         "wins": { "type": "integer" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -69,6 +70,33 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["roomId", "name", "hostUid", "hostName", "mode", "isPublic", "createdAt", "updatedAt"]
+    },
+    "PlayerWallet": {
+      "title": "PlayerWallet",
+      "description": "Private owner-only RP currency balance, owned vehicles, and RP shop inventory.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cash": { "type": "integer" },
+        "isCreator": { "type": "boolean" },
+        "ownedCars": { "type": "array" },
+        "inventory": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "cash", "isCreator", "ownedCars", "inventory", "createdAt", "updatedAt"]
+    },
+    "UsernameReservation": {
+      "title": "UsernameReservation",
+      "description": "Immutable globally unique online username reservation preventing any name from being used more than once.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-z0-9_]+$" },
+        "displayName": { "type": "string", "minLength": 3, "maxLength": 16, "pattern": "^[a-zA-Z0-9_]+$" },
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "displayName", "uid", "createdAt"]
     }
   },
   "firestore": {
@@ -80,9 +108,17 @@
       "schema": { "$ref": "#/entities/UserPrivateInfo" },
       "description": "Private PII document isolated to the user."
     },
+    "/users/{uid}/economy/{docId}": {
+      "schema": { "$ref": "#/entities/PlayerWallet" },
+      "description": "Private RP wallet, owned cars, and RP item inventory strictly isolated to the account owner."
+    },
     "/friendCodes/{code}": {
       "schema": { "$ref": "#/entities/FriendCodeEntry" },
       "description": "Exact-match friend code lookup map."
+    },
+    "/usernames/{slug}": {
+      "schema": { "$ref": "#/entities/UsernameReservation" },
+      "description": "Immutable globally unique online username reservations."
     },
     "/friendRequests/{requestId}": {
       "schema": { "$ref": "#/entities/FriendRequest" },
