@@ -12,6 +12,10 @@ export type ManualGear = 'R' | 'N' | '1' | '2' | '3' | '4' | '5' | '6' | '7';
 
 export type CameraMode = 'chase' | 'far' | 'cockpit' | 'hood' | 'orbit';
 
+export type WeatherType = 'sun' | 'cloudy' | 'rain' | 'snow';
+
+export type TimeOfDayPreset = 'day' | 'sunset' | 'night';
+
 export interface CameraSettings {
   mode: CameraMode;
   fixedCam: boolean;
@@ -134,6 +138,10 @@ export interface HudState {
   onlinePlayerCount: number;
   lightsOn: boolean;
   handbrakeOn: boolean;
+  weather: WeatherType;
+  timeOfDay: TimeOfDayPreset;
+  autoCycle: boolean;
+  clockLabel: string;
   steerVisual: number;
   throttle: number;
   brake: number;

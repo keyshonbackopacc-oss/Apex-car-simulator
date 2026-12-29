@@ -28,7 +28,9 @@ import type {
   MinimapEntity,
   PlayScope,
   RaceResultEntry,
+  TimeOfDayPreset,
   TransmissionMode,
+  WeatherType,
 } from './types';
 import { buildWorld, type WorldHandles } from './world';
 
@@ -106,6 +108,17 @@ const _targetPos = new THREE.Vector3();
 const _lookAt = new THREE.Vector3();
 const _camGoal = new THREE.Vector3();
 const _tmpVec = new THREE.Vector3();
+const _cSky = new THREE.Color();
+const _cFog = new THREE.Color();
+const _cSun = new THREE.Color();
+const _cHemiSky = new THREE.Color();
+const _cHemiGnd = new THREE.Color();
+const _cRim = new THREE.Color();
+const _cGround = new THREE.Color();
+const _cPine = new THREE.Color();
+const _cOcean = new THREE.Color();
+const _cBulb = new THREE.Color();
+const WEATHER_ORDER: WeatherType[] = ['cloudy', 'rain', 'sun', 'snow'];
 
 function detectSoftwareGl(): boolean {
   try {
@@ -136,6 +149,8 @@ export class DrivingEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private sunLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private rimLight: THREE.DirectionalLight;
   private textures: ProceduralTexturePack;
   private world: WorldHandles;
   private cars: Record<CarId, CarRig>;
@@ -174,6 +189,24 @@ export class DrivingEngine {
   private lightsOn = false;
   private handbrakeOn = false;
   private audioEnabled = true;
+
+  // Dynamic Weather & Day/Night Cycle (single-draw-call particles for 60 FPS on phones!)
+  private weather: WeatherType = 'cloudy';
+  private timeHours = 14.0; // 0..24 (starts bright misty afternoon matching reference look)
+  private autoCycle = true;
+  private weatherTimer = 0;
+  private weatherBlend = { sun: 0, cloudy: 1, rain: 0, snow: 0 };
+  private rainLines: THREE.LineSegments;
+  private rainPos: Float32Array;
+  private rainCount = 0;
+  private snowPoints: THREE.Points;
+  private snowPos: Float32Array;
+  private snowCount = 0;
+  private starPoints: THREE.Points;
+  private starMat: THREE.PointsMaterial;
+  private rainMat: THREE.LineBasicMaterial;
+  private snowMat: THREE.PointsMaterial;
+  private sunHeightCurrent = 0.72;
 
   // Offline AI Bot Racers & Race state
   private bots: BotRacer[] = [];
@@ -276,10 +309,11 @@ export class DrivingEngine {
     const aspect = (container.clientWidth || window.innerWidth) / Math.max(1, container.clientHeight || window.innerHeight);
     this.camera = new THREE.PerspectiveCamera(68, aspect, 0.2, this.isMobile ? 650 : 950);
 
-    // Overcast bright Pacific-Northwest lighting rig (crisp sky sheen across glossy paint & wet puddles)
+    // Overcast bright Pacific-Northwest lighting rig (dynamically modulated by weather & day/night)
     const hemi = new THREE.HemisphereLight(0xeef3f8, 0x3b423f, 1.38);
     hemi.position.set(0, 120, 0);
     this.scene.add(hemi);
+    this.hemiLight = hemi;
 
     const sun = new THREE.DirectionalLight(0xf6f9fc, 2.35);
     sun.position.set(82, 54, 48);
@@ -303,6 +337,7 @@ export class DrivingEngine {
     const rimLight = new THREE.DirectionalLight(0xc8dcf0, 1.15);
     rimLight.position.set(-75, 40, -85);
     this.scene.add(rimLight);
+    this.rimLight = rimLight;
 
     this.world = buildWorld(this.scene, this.textures);
 
@@ -367,6 +402,83 @@ export class DrivingEngine {
     this.checkpointRing.add(colMesh);
     this.checkpointRing.visible = false;
     this.scene.add(this.checkpointRing);
+
+    // Rain streaks (single LineSegments draw call — crisp & blazingly fast on phones)
+    this.rainCount = this.isMobile ? 260 : 520;
+    this.rainPos = new Float32Array(this.rainCount * 6);
+    for (let i = 0; i < this.rainCount; i++) {
+      const rx = (Math.random() - 0.5) * 58;
+      const ry = Math.random() * 26;
+      const rz = (Math.random() - 0.5) * 58;
+      this.rainPos[i * 6] = rx;
+      this.rainPos[i * 6 + 1] = ry;
+      this.rainPos[i * 6 + 2] = rz;
+      this.rainPos[i * 6 + 3] = rx - 0.08;
+      this.rainPos[i * 6 + 4] = ry - 1.15;
+      this.rainPos[i * 6 + 5] = rz;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3));
+    this.rainMat = new THREE.LineBasicMaterial({
+      color: 0xdbeafe,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+    });
+    this.rainLines = new THREE.LineSegments(rainGeo, this.rainMat);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.visible = false;
+    this.scene.add(this.rainLines);
+
+    // Snowflakes (single Points draw call using soft puff texture)
+    this.snowCount = this.isMobile ? 280 : 560;
+    this.snowPos = new Float32Array(this.snowCount * 3);
+    for (let i = 0; i < this.snowCount; i++) {
+      this.snowPos[i * 3] = (Math.random() - 0.5) * 54;
+      this.snowPos[i * 3 + 1] = Math.random() * 24;
+      this.snowPos[i * 3 + 2] = (Math.random() - 0.5) * 54;
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowPos, 3));
+    this.snowMat = new THREE.PointsMaterial({
+      color: 0xf8fafc,
+      map: this.textures.smokePuffMap,
+      size: 0.34,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    this.snowPoints = new THREE.Points(snowGeo, this.snowMat);
+    this.snowPoints.frustumCulled = false;
+    this.snowPoints.visible = false;
+    this.scene.add(this.snowPoints);
+
+    // Night starfield (single Points dome fading smoothly in after dusk)
+    const starCount = this.isMobile ? 220 : 380;
+    const starPos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const theta = Math.random() * Math.PI * 2;
+      const phi = Math.acos(0.14 + Math.random() * 0.86);
+      const rad = 460;
+      starPos[i * 3] = rad * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = rad * Math.cos(phi);
+      starPos[i * 3 + 2] = rad * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    this.starMat = new THREE.PointsMaterial({
+      color: 0xe2e8f0,
+      size: 2.2,
+      transparent: true,
+      opacity: 0,
+      fog: false,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    this.starPoints = new THREE.Points(starGeo, this.starMat);
+    this.starPoints.visible = false;
+    this.scene.add(this.starPoints);
 
     if (!this.isSoftwareGl) {
       this.renderer.compile(this.scene, this.camera);
@@ -558,6 +670,218 @@ export class DrivingEngine {
   public setAudioEnabled(on: boolean): void {
     this.audioEnabled = on;
     this.audio.setEnabled(on);
+  }
+
+  public setWeather(w: WeatherType, disableAuto = false): void {
+    this.weather = w;
+    this.weatherTimer = 0;
+    if (disableAuto) this.autoCycle = false;
+    this.emitHud();
+  }
+
+  public cycleWeather(): void {
+    const next = WEATHER_ORDER[(WEATHER_ORDER.indexOf(this.weather) + 1) % WEATHER_ORDER.length];
+    this.setWeather(next, false);
+  }
+
+  public setTimeOfDay(preset: TimeOfDayPreset, disableAuto = false): void {
+    this.timeHours = preset === 'day' ? 13.5 : preset === 'sunset' ? 18.25 : 22.8;
+    if (disableAuto) this.autoCycle = false;
+    this.emitHud();
+  }
+
+  public setAutoCycle(on: boolean): void {
+    this.autoCycle = on;
+    this.weatherTimer = 0;
+    this.emitHud();
+  }
+
+  private getTimePreset(): TimeOfDayPreset {
+    if (this.timeHours >= 7.0 && this.timeHours < 16.75) return 'day';
+    if ((this.timeHours >= 16.75 && this.timeHours < 19.6) || (this.timeHours >= 5.2 && this.timeHours < 7.0)) return 'sunset';
+    return 'night';
+  }
+
+  private formatClock(): string {
+    const hrs = Math.floor(this.timeHours) % 24;
+    const mins = Math.floor((this.timeHours % 1) * 60);
+    return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}`;
+  }
+
+  private updateAtmosphere(dt: number, elapsed: number, fx: number, fz: number): void {
+    if (this.autoCycle && this.started) {
+      // Smooth full 24h cycle roughly every ~3 minutes
+      this.timeHours = (this.timeHours + dt * 0.14) % 24;
+      this.weatherTimer += dt;
+      if (this.weatherTimer >= 55) {
+        this.weatherTimer = 0;
+        const idx = WEATHER_ORDER.indexOf(this.weather);
+        this.weather = WEATHER_ORDER[(idx + 1) % WEATHER_ORDER.length];
+      }
+    }
+
+    // Smoothly blend weather weights (eliminates harsh popping!)
+    const blendRate = 1.6;
+    this.weatherBlend.sun = THREE.MathUtils.damp(this.weatherBlend.sun, this.weather === 'sun' ? 1 : 0, blendRate, dt);
+    this.weatherBlend.cloudy = THREE.MathUtils.damp(this.weatherBlend.cloudy, this.weather === 'cloudy' ? 1 : 0, blendRate, dt);
+    this.weatherBlend.rain = THREE.MathUtils.damp(this.weatherBlend.rain, this.weather === 'rain' ? 1 : 0, blendRate, dt);
+    this.weatherBlend.snow = THREE.MathUtils.damp(this.weatherBlend.snow, this.weather === 'snow' ? 1 : 0, blendRate, dt);
+
+    const wSun = this.weatherBlend.sun;
+    const wRain = this.weatherBlend.rain;
+    const wSnow = this.weatherBlend.snow;
+    const wOvercast = Math.min(1, this.weatherBlend.cloudy + wRain * 1.1 + wSnow * 0.9);
+
+    // Sun angle arc: 06:00 sunrise -> 12:00 zenith -> 18:00 sunset -> 24:00 midnight
+    const sunAngle = ((this.timeHours - 6) / 24) * Math.PI * 2;
+    const sunSin = Math.sin(sunAngle); // -1 midnight, 0 horizon, +1 noon
+    const sunCos = Math.cos(sunAngle);
+    this.sunHeightCurrent = sunSin;
+
+    const dayFactor = THREE.MathUtils.clamp((sunSin + 0.08) / 0.42, 0, 1);
+    const nightFactor = 1 - dayFactor;
+    const sunsetFactor = Math.max(0, 1 - Math.abs(sunSin - 0.08) / 0.28) * (1 - wRain * 0.55);
+
+    // Position sun or moonlight high across sky around player
+    const lightY = Math.max(24, Math.abs(sunSin) * 68 + 18);
+    const lightX = (sunSin >= 0 ? sunCos : -sunCos) * 78;
+    const lightZ = 42;
+    this.sunLight.position.set(fx + lightX, lightY, fz + lightZ);
+    this.sunLight.target.position.set(fx, 0, fz);
+
+    // Compute sky, fog, and light colors smoothly across Day / Sunset / Night x Sun / Cloudy / Rain / Snow
+    // Base Sky tint multiplied against our bright neutral-silver misty sky dome
+    _cSky.setRGB(
+      0.86 + wSun * 0.04 - wRain * 0.22 + wSnow * 0.1,
+      0.92 + wSun * 0.05 - wRain * 0.2 + wSnow * 0.09,
+      0.99 + wSun * 0.08 - wRain * 0.14 + wSnow * 0.11,
+    );
+    // Shift toward golden-coral at sunset, deep midnight blue at night
+    if (sunsetFactor > 0.01) {
+      _cSky.lerp(_cFog.setHex(0xf6b88f), sunsetFactor * 0.55);
+    }
+    if (nightFactor > 0.01) {
+      _cSky.lerp(_cFog.setHex(0x101829), nightFactor * 0.92);
+    }
+    this.world.skyMat.color.copy(_cSky);
+
+    // Atmospheric fog color & density
+    _cFog.setHex(0xd2dbe3);
+    if (wSun > 0.1) _cFog.lerp(_cGround.setHex(0xdcebf7), wSun * 0.65);
+    if (wRain > 0.1) _cFog.lerp(_cGround.setHex(0x8c9aa8), wRain * 0.72);
+    if (wSnow > 0.1) _cFog.lerp(_cGround.setHex(0xe5edf5), wSnow * 0.85);
+    if (sunsetFactor > 0.01) _cFog.lerp(_cGround.setHex(0xdfa586), sunsetFactor * 0.58);
+    if (nightFactor > 0.01) _cFog.lerp(_cGround.setHex(0x0b1220), nightFactor * 0.94);
+
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(_cFog);
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.copy(_cFog);
+      const baseDensity = 0.0022 + wOvercast * 0.0012 + wRain * 0.0022 + wSnow * 0.0026;
+      this.scene.fog.density = baseDensity + nightFactor * 0.001;
+    }
+
+    // Hemisphere + directional sun/moon + rim lights
+    _cHemiSky.setHex(0xeef3f8);
+    if (wSun > 0.1) _cHemiSky.lerp(_cGround.setHex(0xd8ecff), wSun * 0.45);
+    if (sunsetFactor > 0.01) _cHemiSky.lerp(_cGround.setHex(0xffd0ad), sunsetFactor * 0.5);
+    if (nightFactor > 0.01) _cHemiSky.lerp(_cGround.setHex(0x283a5c), nightFactor * 0.85);
+    _cHemiGnd.setHex(wSnow > 0.4 ? 0x9aa6b4 : 0x3b423f);
+    if (nightFactor > 0.01) _cHemiGnd.lerp(_cGround.setHex(0x0f1520), nightFactor * 0.8);
+    this.hemiLight.color.copy(_cHemiSky);
+    this.hemiLight.groundColor.copy(_cHemiGnd);
+    this.hemiLight.intensity = Math.max(0.32, (1.38 - wRain * 0.35 + wSnow * 0.12) * (0.28 + dayFactor * 0.72));
+
+    _cSun.setHex(wSun > 0.5 ? 0xfff8eb : 0xf4f8fc);
+    if (sunsetFactor > 0.01) _cSun.lerp(_cGround.setHex(0xffa76c), sunsetFactor * 0.75);
+    if (nightFactor > 0.01) _cSun.lerp(_cGround.setHex(0x8bb4f5), nightFactor * 0.9);
+    this.sunLight.color.copy(_cSun);
+    const sunPowerDay = 2.15 + wSun * 1.15 - wRain * 0.95 - wSnow * 0.45;
+    this.sunLight.intensity = Math.max(0.58, sunPowerDay * (0.26 + dayFactor * 0.74));
+
+    _cRim.setHex(nightFactor > 0.45 ? 0x4f78b8 : sunsetFactor > 0.35 ? 0xffb88c : 0xc8dcf0);
+    this.rimLight.color.copy(_cRim);
+    this.rimLight.intensity = 0.72 + dayFactor * 0.42;
+
+    this.renderer.toneMappingExposure = 1.04 + wSun * 0.08 + nightFactor * 0.14 - wRain * 0.06;
+
+    // Ground, pines, ocean & streetlamps react smoothly to snow / rain / night
+    _cGround.setHex(0xaab0a2).lerp(_cBulb.setHex(0xd6dee6), wSnow * 0.85);
+    if (wRain > 0.1) _cGround.lerp(_cBulb.setHex(0x7c847b), wRain * 0.35);
+    this.world.groundMat.color.copy(_cGround);
+    this.world.groundMat.roughness = 0.88 - wRain * 0.25 + wSnow * 0.08;
+
+    _cPine.setHex(0xffffff).lerp(_cBulb.setHex(0xcbd5e1), wSnow * 0.72);
+    this.world.pineMat.color.copy(_cPine);
+
+    _cOcean.setHex(0x3a4d5c);
+    if (wSun > 0.2) _cOcean.lerp(_cBulb.setHex(0x1f628e), wSun * 0.65);
+    if (nightFactor > 0.2) _cOcean.lerp(_cBulb.setHex(0x0f1a2c), nightFactor * 0.8);
+    this.world.oceanMat.color.copy(_cOcean);
+
+    const roadReflect = 1.35 + wRain * 1.15 + wOvercast * 0.45 - wSun * 0.45;
+    const roadMetal = 0.24 + wRain * 0.3 + wOvercast * 0.14;
+    for (let i = 0; i < this.world.roadMats.length; i++) {
+      const rm = this.world.roadMats[i];
+      rm.envMapIntensity = roadReflect;
+      rm.metalness = roadMetal;
+      rm.color.setHex(0xffffff).lerp(_cBulb.setHex(0xd8e2ec), wSnow * 0.32);
+    }
+
+    // Streetlamps glow bright warm amber at dusk/night!
+    if (nightFactor > 0.35 || sunsetFactor > 0.35 || wRain > 0.45) {
+      this.world.bulbMat.color.setHex(0xffd27a);
+    } else {
+      this.world.bulbMat.color.setHex(0xcbd5e1);
+    }
+
+    // Stars visibility after dusk
+    const starAlpha = THREE.MathUtils.clamp((nightFactor - 0.32) / 0.55, 0, 1) * (1 - wRain * 0.7 - wSnow * 0.5);
+    this.starPoints.visible = starAlpha > 0.02;
+    this.starMat.opacity = starAlpha;
+
+    // Update falling Rain streaks centered around camera/player
+    if (wRain > 0.03) {
+      this.rainLines.visible = true;
+      this.rainMat.opacity = wRain * 0.52;
+      this.rainLines.position.set(fx, 0, fz);
+      const speed = 34 * dt;
+      const arr = this.rainPos;
+      for (let i = 0; i < this.rainCount; i++) {
+        const idx = i * 6;
+        let ry = arr[idx + 1] - speed;
+        if (ry < 0) ry += 26;
+        arr[idx + 1] = ry;
+        arr[idx + 4] = ry - 1.25;
+      }
+      this.rainLines.geometry.attributes.position.needsUpdate = true;
+    } else {
+      this.rainLines.visible = false;
+    }
+
+    // Update drifting Snowflakes centered around camera/player
+    if (wSnow > 0.03) {
+      this.snowPoints.visible = true;
+      this.snowMat.opacity = wSnow * 0.88;
+      this.snowPoints.position.set(fx, 0, fz);
+      const arr = this.snowPos;
+      const fall = 3.2 * dt;
+      const drift = Math.sin(elapsed * 0.9) * 1.4 * dt;
+      for (let i = 0; i < this.snowCount; i++) {
+        const idx = i * 3;
+        let x = arr[idx] + drift;
+        let y = arr[idx + 1] - fall;
+        if (y < 0) y += 24;
+        if (x > 27) x -= 54;
+        if (x < -27) x += 54;
+        arr[idx] = x;
+        arr[idx + 1] = y;
+      }
+      this.snowPoints.geometry.attributes.position.needsUpdate = true;
+    } else {
+      this.snowPoints.visible = false;
+    }
   }
 
   public setCameraSettings(partial: Partial<CameraSettings>): void {
@@ -1116,7 +1440,9 @@ export class DrivingEngine {
       p.angularVel = THREE.MathUtils.damp(p.angularVel, targetYawRate * turnStrength * (Math.abs(vFwd) > 0.15 ? 1 : 0), 10, dt);
       p.heading = normalizeAngle(p.heading + p.angularVel * dt);
 
-      const latGrip = handbrake ? 2.4 : spec.gripLateral;
+      const weatherGripMult =
+        this.weather === 'snow' ? 0.68 : this.weather === 'rain' ? 0.8 : this.weather === 'cloudy' ? 0.95 : 1.0;
+      const latGrip = (handbrake ? 2.4 : spec.gripLateral) * weatherGripMult;
       vLat = THREE.MathUtils.damp(vLat, 0, latGrip, dt);
       tireSlip = Math.min(1, Math.abs(vLat) / 7.5 + (handbrake && Math.abs(vFwd) > 5 ? 0.65 : 0));
 
@@ -1294,7 +1620,8 @@ export class DrivingEngine {
       });
       // Rotate physical cockpit steering wheel to match driver's input
       rig.steeringWheel.rotation.z = -p.steerAngle * 2.6;
-      rig.setLights(this.lightsOn, p.braking, p.reversing);
+      const autoLights = this.lightsOn || this.sunHeightCurrent < 0.16 || this.weather === 'rain' || this.weather === 'snow';
+      rig.setLights(autoLights, p.braking, p.reversing);
     });
   }
 
@@ -1565,6 +1892,10 @@ export class DrivingEngine {
       onlinePlayerCount: this.playScope === 'online' ? Math.max(1, this.onlinePlayerCount) : 1,
       lightsOn: this.lightsOn,
       handbrakeOn: this.handbrakeOn,
+      weather: this.weather,
+      timeOfDay: this.getTimePreset(),
+      autoCycle: this.autoCycle,
+      clockLabel: this.formatClock(),
       steerVisual: -p.steerAngle / spec.maxSteerRad,
       throttle: Math.max(this.inputs.throttle, this.keys.has('w') || this.keys.has('arrowup') ? 1 : 0),
       brake: Math.max(this.inputs.brake, this.keys.has('s') || this.keys.has('arrowdown') ? 1 : 0),
@@ -1659,7 +1990,8 @@ export class DrivingEngine {
       entry.rig.frontSteerPivots.forEach((pv) => {
         pv.rotation.y = -entry.targetSteer * 0.48;
       });
-      entry.rig.setLights(this.lightsOn, entry.braking, false);
+      const autoLights = this.lightsOn || this.sunHeightCurrent < 0.16 || this.weather === 'rain' || this.weather === 'snow';
+      entry.rig.setLights(autoLights, entry.braking, false);
     });
 
     if (this.gameMode !== 'race') return;
@@ -1705,9 +2037,10 @@ export class DrivingEngine {
 
     // Drive AI bots along circuit waypoints
     this.bots.forEach((bot) => {
+      const autoLights = this.lightsOn || this.sunHeightCurrent < 0.16 || this.weather === 'rain' || this.weather === 'snow';
       if (bot.finishSec !== null) {
         bot.speed = THREE.MathUtils.damp(bot.speed, 0, 2.5, dt);
-        bot.rig.setLights(this.lightsOn, true, false);
+        bot.rig.setLights(autoLights, true, false);
       } else if (this.raceRunning || this.raceFinished) {
         const cp = RACE_CHECKPOINTS[bot.checkpoint];
         const tx = cp.x + (cp.z === 135 || cp.z === -135 ? 0 : bot.laneOffset);
@@ -1730,7 +2063,7 @@ export class DrivingEngine {
         bot.rig.wheelSpinMeshes.forEach((wm) => {
           wm.rotation.x = bot.wheelRot;
         });
-        bot.rig.setLights(this.lightsOn, cornerBrake < 0.8, false);
+        bot.rig.setLights(autoLights, cornerBrake < 0.8, false);
         if (dist < 14) {
           if (bot.checkpoint === 0) {
             if (bot.lap >= RACE_TOTAL_LAPS) {
@@ -1791,11 +2124,10 @@ export class DrivingEngine {
     this.updateParkingChallenge(dt);
     this.updateRaceAndOpponents(dt, elapsed);
 
-    // Move sun shadow frustum smoothly to follow player so shadows stay crisp across the whole world
+    // Move sun/atmosphere/weather particles smoothly around player
     const fx = this.inCar ? this.carPhys[this.activeCarId].x : this.footX;
     const fz = this.inCar ? this.carPhys[this.activeCarId].z : this.footZ;
-    this.sunLight.position.set(fx + 88, 38, fz + 42);
-    this.sunLight.target.position.set(fx, 0, fz);
+    this.updateAtmosphere(dt, elapsed, fx, fz);
 
     if (!this.started) {
       // Low dramatic hero showroom orbit framing the Farazo 910 with APEX GARAGE behind it

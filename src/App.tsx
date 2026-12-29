@@ -3,15 +3,21 @@ import { onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
   Camera,
   CarFront,
+  Cloud,
+  CloudRain,
   DoorOpen,
   Globe,
   Lightbulb,
   Lock,
+  Moon,
   MoreHorizontal,
   Play,
   RotateCw,
   SlidersHorizontal,
+  Snowflake,
   Sparkles,
+  Sun,
+  Sunrise,
   Unlock,
   Users,
   Volume2,
@@ -41,7 +47,9 @@ import type {
   HudState,
   ManualGear,
   PlayScope,
+  TimeOfDayPreset,
   TransmissionMode,
+  WeatherType,
 } from './game/types';
 import { MultiplayerClient, type ChatMessage } from './services/multiplayer';
 import {
@@ -101,6 +109,10 @@ const INITIAL_HUD: HudState = {
   raceElapsedSec: 0,
   raceResults: [],
   raceWon: false,
+  weather: 'cloudy',
+  timeOfDay: 'day',
+  autoCycle: true,
+  clockLabel: '14:00',
 };
 
 const STORAGE_KEY = 'apex_drive_prefs_v1';
@@ -140,6 +152,7 @@ export default function App() {
   const [shopOpen, setShopOpen] = useState(false);
   const [legalOpen, setLegalOpen] = useState(false);
   const [camPanelOpen, setCamPanelOpen] = useState(false);
+  const [weatherPanelOpen, setWeatherPanelOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [audioOn, setAudioOn] = useState(true);
   const [selectedPaints, setSelectedPaints] = useState<Record<CarId, number>>(initialPrefs.current.paints);
@@ -501,6 +514,32 @@ export default function App() {
     { id: 'hood', label: 'Hood' },
     { id: 'orbit', label: 'Orbit' },
   ];
+
+  const weatherOptions: { id: WeatherType; label: string; Icon: typeof Sun }[] = [
+    { id: 'sun', label: 'Sun', Icon: Sun },
+    { id: 'cloudy', label: 'Cloudy', Icon: Cloud },
+    { id: 'rain', label: 'Rain', Icon: CloudRain },
+    { id: 'snow', label: 'Snow', Icon: Snowflake },
+  ];
+
+  const timeOptions: { id: TimeOfDayPreset; label: string; Icon: typeof Sun }[] = [
+    { id: 'day', label: 'Day', Icon: Sun },
+    { id: 'sunset', label: 'Sunset', Icon: Sunrise },
+    { id: 'night', label: 'Night', Icon: Moon },
+  ];
+
+  const WeatherIcon =
+    hud.weather === 'rain'
+      ? CloudRain
+      : hud.weather === 'snow'
+        ? Snowflake
+        : hud.weather === 'cloudy'
+          ? Cloud
+          : hud.timeOfDay === 'night'
+            ? Moon
+            : hud.timeOfDay === 'sunset'
+              ? Sunrise
+              : Sun;
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-slate-950 text-white">
@@ -933,12 +972,45 @@ export default function App() {
                 <PWAInstallButton compact />
               </div>
 
+              {/* Weather & Time Cycle Button (visible on mobile & desktop) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setWeatherPanelOpen((v) => !v);
+                  setCamPanelOpen(false);
+                  setMoreOpen(false);
+                }}
+                aria-label="Weather and Time"
+                title="Weather & Day/Night Cycle"
+                className={`h-7 px-2 rounded-lg border flex items-center gap-1 text-[10px] sm:text-[11px] font-bold transition-colors shadow-lg whitespace-nowrap ${
+                  weatherPanelOpen
+                    ? 'border-amber-300 bg-amber-500 text-slate-950'
+                    : 'border-white/30 bg-slate-950/92 text-white hover:bg-slate-800'
+                }`}
+              >
+                <WeatherIcon
+                  className={`w-3.5 h-3.5 ${
+                    weatherPanelOpen
+                      ? 'text-slate-950'
+                      : hud.weather === 'rain'
+                        ? 'text-sky-400'
+                        : hud.weather === 'snow'
+                          ? 'text-cyan-200'
+                          : hud.timeOfDay === 'night'
+                            ? 'text-indigo-300'
+                            : 'text-amber-300'
+                  }`}
+                />
+                <span className="hidden sm:inline font-mono-num">{hud.clockLabel}</span>
+              </button>
+
               {/* Compact More Menu button on phones/tablets so buttons never block the car */}
               <button
                 type="button"
                 onClick={() => {
                   setMoreOpen((v) => !v);
                   setCamPanelOpen(false);
+                  setWeatherPanelOpen(false);
                 }}
                 aria-label="More controls"
                 title="Camera, Lights, Audio & Store"
@@ -1026,6 +1098,83 @@ export default function App() {
               )}
             </div>
           </div>
+
+          {/* Weather & Day/Night Popover (Top-Right below controls) */}
+          {weatherPanelOpen && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="pointer-events-auto self-end mt-1.5 w-60 sm:w-64 rounded-xl border border-white/30 bg-slate-950/95 p-3 shadow-2xl space-y-2.5"
+            >
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <div className="flex items-center gap-1.5">
+                  <span>Weather &amp; Time</span>
+                  <span className="font-mono-num text-amber-300">{hud.clockLabel}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWeatherPanelOpen(false)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  Done
+                </button>
+              </div>
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Weather
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {weatherOptions.map(({ id, label, Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => engineRef.current?.setWeather(id, true)}
+                      className={`flex flex-col items-center gap-0.5 px-1.5 py-1.5 rounded-lg text-[10px] font-semibold transition-colors border ${
+                        hud.weather === id
+                          ? 'border-amber-300 bg-amber-500 text-slate-950'
+                          : 'border-white/15 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="space-y-1">
+                <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Time of Day
+                </div>
+                <div className="grid grid-cols-3 gap-1">
+                  {timeOptions.map(({ id, label, Icon }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => engineRef.current?.setTimeOfDay(id, true)}
+                      className={`flex items-center justify-center gap-1 px-2 py-1.5 rounded-lg text-[10px] font-semibold transition-colors border ${
+                        hud.timeOfDay === id
+                          ? 'border-sky-300 bg-sky-500 text-slate-950'
+                          : 'border-white/15 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => engineRef.current?.setAutoCycle(!hud.autoCycle)}
+                className={`w-full rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition-colors ${
+                  hud.autoCycle
+                    ? 'border-emerald-300 bg-emerald-500 text-slate-950'
+                    : 'border-white/20 bg-slate-900 text-slate-200 hover:bg-slate-800'
+                }`}
+              >
+                {hud.autoCycle ? 'Auto Cycle: ON' : 'Auto Cycle: OFF (Manual)'}
+              </button>
+            </div>
+          )}
 
           {/* Adjustable Camera Popover (Top-Right below controls) */}
           {hud.inCar && camPanelOpen && (

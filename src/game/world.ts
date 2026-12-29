@@ -14,6 +14,12 @@ export interface WorldHandles {
   colliders: WorldBoxCollider[];
   ramps: WorldRamp[];
   oceanMesh: THREE.Mesh;
+  oceanMat: THREE.MeshStandardMaterial;
+  skyMat: THREE.MeshBasicMaterial;
+  groundMat: THREE.MeshStandardMaterial;
+  roadMats: THREE.MeshStandardMaterial[];
+  pineMat: THREE.MeshStandardMaterial;
+  bulbMat: THREE.MeshBasicMaterial;
   parkingGuideGroup: THREE.Group;
   parkingCornerMat: THREE.MeshBasicMaterial;
   setActiveParkingBay: (bayIndex: number, status: 'approach' | 'aligning' | 'parked') => void;
@@ -102,15 +108,13 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
   // 2. Damp Mossy Mountain Ground Plane
   const groundGeo = new THREE.PlaneGeometry(1100, 1100);
   groundGeo.rotateX(-Math.PI / 2);
-  const ground = new THREE.Mesh(
-    groundGeo,
-    new THREE.MeshStandardMaterial({
-      map: textures.grassMap,
-      roughness: 0.88,
-      metalness: 0.08,
-      color: 0xaab0a2, // cool damp misty moss tint
-    }),
-  );
+  const groundMat = new THREE.MeshStandardMaterial({
+    map: textures.grassMap,
+    roughness: 0.88,
+    metalness: 0.08,
+    color: 0xaab0a2, // cool damp misty moss tint
+  });
+  const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.position.y = 0;
   ground.receiveShadow = true;
   scene.add(ground);
@@ -167,6 +171,8 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     metalness: 0.14,
   });
 
+  const roadMats: THREE.MeshStandardMaterial[] = [];
+
   ROAD_SEGMENTS.forEach((seg, segIdx) => {
     if (seg.kind === 'garage') return;
     const isHoriz = seg.width > seg.length;
@@ -193,6 +199,9 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
               metalness: 0.42,
               envMapIntensity: 1.95,
             });
+    if (seg.kind === 'road') {
+      roadMats.push(roadMat);
+    }
 
     const mesh = new THREE.Mesh(new THREE.BoxGeometry(seg.width, thickness, seg.length), roadMat);
     mesh.position.set(seg.x, thickness / 2, seg.z);
@@ -678,6 +687,12 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     colliders,
     ramps,
     oceanMesh,
+    oceanMat,
+    skyMat,
+    groundMat,
+    roadMats,
+    pineMat,
+    bulbMat,
     parkingGuideGroup,
     parkingCornerMat,
     setActiveParkingBay,
