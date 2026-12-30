@@ -196,11 +196,11 @@ export class DrivingEngine {
   private audioEnabled = true;
 
   // Dynamic Weather & Day/Night Cycle (single-draw-call particles for 60 FPS on phones!)
-  private weather: WeatherType = 'cloudy';
-  private timeHours = 14.0; // 0..24 (starts bright misty afternoon matching reference look)
+  private weather: WeatherType = 'sun';
+  private timeHours = 13.5; // 0..24 (starts bright sunny blue-sky afternoon)
   private autoCycle = true;
   private weatherTimer = 0;
-  private weatherBlend = { sun: 0, cloudy: 1, rain: 0, snow: 0 };
+  private weatherBlend = { sun: 1, cloudy: 0, rain: 0, snow: 0 };
   private rainLines: THREE.LineSegments;
   private rainPos: Float32Array;
   private rainCount = 0;
@@ -291,34 +291,34 @@ export class DrivingEngine {
       /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
       (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
 
-    // Renderer (tuned for smooth 60 FPS on phones without sacrificing crispness)
+    // Renderer (crisp antialiasing & high-DPI clarity without excessive GPU cost)
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isSoftwareGl && !this.isMobile,
+      antialias: !this.isSoftwareGl,
       powerPreference: 'high-performance',
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.06;
-    const maxDpr = this.isSoftwareGl ? 1 : this.isMobile ? 1.0 : Math.min(window.devicePixelRatio, 1.75);
+    const maxDpr = this.isSoftwareGl ? 1 : this.isMobile ? 1.25 : 2.0;
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, maxDpr));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = this.isMobile ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
     container.appendChild(this.renderer.domElement);
 
     // Scene & Crisp Luminous Misty Overcast Mountain Fog
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xdbe2e8);
-    this.scene.fog = new THREE.FogExp2(0xdbe2e8, 0.0036);
+    this.scene.background = new THREE.Color(0x9ec9f2);
+    this.scene.fog = new THREE.FogExp2(0xbad8f5, 0.0018);
 
     // Procedural PBR textures FIRST so we can bake the high-contrast sky dome into PMREM car reflections!
     const rawAniso = this.renderer.capabilities.getMaxAnisotropy();
-    const cappedAniso = this.isMobile ? Math.min(2, rawAniso) : Math.min(4, rawAniso);
+    const cappedAniso = this.isMobile ? Math.min(4, rawAniso) : Math.min(8, rawAniso);
     this.textures = createProceduralTextures(cappedAniso);
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     pmrem.compileEquirectangularShader();
     this.scene.environment = pmrem.fromEquirectangular(this.textures.skyDomeMap).texture;
-    this.scene.environmentIntensity = 1.18;
+    this.scene.environmentIntensity = 1.35;
     pmrem.dispose();
 
     // Camera
@@ -334,17 +334,18 @@ export class DrivingEngine {
     const sun = new THREE.DirectionalLight(0xf6f9fc, 2.35);
     sun.position.set(82, 54, 48);
     sun.castShadow = !this.isSoftwareGl;
-    const shadowSize = this.isMobile ? 512 : 1024;
+    const shadowSize = this.isMobile ? 1024 : 2048;
     sun.shadow.mapSize.set(shadowSize, shadowSize);
     sun.shadow.camera.near = 10;
-    sun.shadow.camera.far = this.isMobile ? 200 : 280;
-    const d = this.isMobile ? 38 : 54;
+    sun.shadow.camera.far = this.isMobile ? 180 : 260;
+    const d = this.isMobile ? 28 : 44;
     sun.shadow.camera.left = -d;
     sun.shadow.camera.right = d;
     sun.shadow.camera.top = d;
     sun.shadow.camera.bottom = -d;
-    sun.shadow.bias = -0.0006;
-    sun.shadow.normalBias = 0.03;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.025;
+    sun.shadow.radius = 2;
     this.scene.add(sun);
     this.scene.add(sun.target);
     this.sunLight = sun;
@@ -825,9 +826,9 @@ export class DrivingEngine {
     }
     this.world.skyMat.color.copy(_cSky);
 
-    // Atmospheric fog color & density
-    _cFog.setHex(0xd2dbe3);
-    if (wSun > 0.1) _cFog.lerp(_cGround.setHex(0xdcebf7), wSun * 0.65);
+    // Atmospheric fog color & density (crisp & airy in clear sun so distant skyscrapers pop!)
+    _cFog.setHex(0xcbe2f6);
+    if (wSun > 0.1) _cFog.lerp(_cGround.setHex(0xb8d9f8), wSun * 0.72);
     if (wRain > 0.1) _cFog.lerp(_cGround.setHex(0x8c9aa8), wRain * 0.72);
     if (wSnow > 0.1) _cFog.lerp(_cGround.setHex(0xe5edf5), wSnow * 0.85);
     if (sunsetFactor > 0.01) _cFog.lerp(_cGround.setHex(0xdfa586), sunsetFactor * 0.58);
@@ -838,8 +839,8 @@ export class DrivingEngine {
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.copy(_cFog);
-      const baseDensity = 0.0022 + wOvercast * 0.0012 + wRain * 0.0022 + wSnow * 0.0026;
-      this.scene.fog.density = baseDensity + nightFactor * 0.001;
+      const baseDensity = 0.0014 + wOvercast * 0.0012 + wRain * 0.0022 + wSnow * 0.0026;
+      this.scene.fog.density = baseDensity + nightFactor * 0.0012;
     }
 
     // Hemisphere + directional sun/moon + rim lights
@@ -1371,10 +1372,10 @@ export class DrivingEngine {
     pt.vx = (Math.random() - 0.5) * 1.1;
     pt.vy = 0.65 + Math.random() * 0.6;
     pt.vz = (Math.random() - 0.5) * 1.1;
-    pt.mesh.position.set(x, y + 0.14, z);
-    pt.mesh.scale.setScalar(0.55 + intensity * 0.5);
+    pt.mesh.position.set(x, y + 0.16, z);
+    pt.mesh.scale.setScalar(0.75 + intensity * 0.85);
     pt.mesh.visible = true;
-    (pt.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(0.55, 0.25 + intensity * 0.35);
+    (pt.mesh.material as THREE.MeshBasicMaterial).opacity = Math.min(0.72, 0.34 + intensity * 0.42);
   }
 
   private stepCarPhysics(id: CarId, dt: number, isActive: boolean): number {

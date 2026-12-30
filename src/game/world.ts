@@ -1160,38 +1160,258 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
   });
   scene.add(mistGroup);
 
-  // 11. Sleek Glowing Streetlamps lining boulevards & parking lot
-  const lampCoords: [number, number][] = [];
+  // 11. Modern Overhanging Boulevard Street Lights lining avenues, intersections & parking lot
+  const lampCoords: [number, number, number][] = [];
   for (let i = -120; i <= 120; i += 40) {
-    lampCoords.push([-147, i], [147, i], [i, -147], [i, 147]);
+    lampCoords.push([-147, i, 0], [147, i, Math.PI], [i, -147, -Math.PI / 2], [i, 147, Math.PI / 2]);
+  }
+  for (let i = -108; i <= 108; i += 36) {
+    if (Math.abs(i) < 16) continue;
+    // Central N-S avenue
+    lampCoords.push([-10.2, i, 0], [10.2, i, Math.PI]);
+    // Central E-W avenue
+    lampCoords.push([i, -10.2, -Math.PI / 2], [i, 10.2, Math.PI / 2]);
   }
   lampCoords.push(
-    [PARKING_LOT_CENTER.x - 30, PARKING_LOT_CENTER.z - 26],
-    [PARKING_LOT_CENTER.x + 30, PARKING_LOT_CENTER.z - 26],
-    [PARKING_LOT_CENTER.x - 30, PARKING_LOT_CENTER.z + 26],
-    [PARKING_LOT_CENTER.x + 30, PARKING_LOT_CENTER.z + 26],
+    [PARKING_LOT_CENTER.x - 30, PARKING_LOT_CENTER.z - 26, 0],
+    [PARKING_LOT_CENTER.x + 30, PARKING_LOT_CENTER.z - 26, Math.PI],
+    [PARKING_LOT_CENTER.x - 30, PARKING_LOT_CENTER.z + 26, 0],
+    [PARKING_LOT_CENTER.x + 30, PARKING_LOT_CENTER.z + 26, Math.PI],
   );
-  const poleGeo = new THREE.CylinderGeometry(0.08, 0.13, 8.2, 8);
-  const poleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.3 });
+  const poleGeo = new THREE.CylinderGeometry(0.08, 0.14, 8.6, 8);
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.28 });
   const poles = new THREE.InstancedMesh(poleGeo, poleMat, lampCoords.length);
-  const bulbGeo = new THREE.BoxGeometry(0.75, 0.16, 0.36);
-  const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffe4a0 });
+  const armGeo = new THREE.BoxGeometry(2.1, 0.11, 0.14);
+  const arms = new THREE.InstancedMesh(armGeo, poleMat, lampCoords.length);
+  const bulbGeo = new THREE.BoxGeometry(0.85, 0.14, 0.36);
+  const bulbMat = new THREE.MeshBasicMaterial({ color: 0xfff0c2 });
   const bulbs = new THREE.InstancedMesh(bulbGeo, bulbMat, lampCoords.length);
-  lampCoords.forEach(([lx, lz], i) => {
-    dummy.position.set(lx, 4.1, lz);
-    dummy.rotation.set(0, 0, 0);
+  lampCoords.forEach(([lx, lz, yaw], i) => {
+    dummy.position.set(lx, 4.3, lz);
+    dummy.rotation.set(0, yaw, 0);
     dummy.scale.set(1, 1, 1);
     dummy.updateMatrix();
     poles.setMatrixAt(i, dummy.matrix);
-    dummy.position.set(lx, 8.2, lz);
+
+    const ax = lx + Math.cos(yaw) * 0.95;
+    const az = lz - Math.sin(yaw) * 0.95;
+    dummy.position.set(ax, 8.55, az);
+    dummy.rotation.set(0, yaw, 0);
+    dummy.updateMatrix();
+    arms.setMatrixAt(i, dummy.matrix);
+
+    const bx = lx + Math.cos(yaw) * 1.85;
+    const bz = lz - Math.sin(yaw) * 1.85;
+    dummy.position.set(bx, 8.46, bz);
+    dummy.rotation.set(0, yaw, 0);
     dummy.updateMatrix();
     bulbs.setMatrixAt(i, dummy.matrix);
   });
   poles.instanceMatrix.needsUpdate = true;
+  arms.instanceMatrix.needsUpdate = true;
   bulbs.instanceMatrix.needsUpdate = true;
   poles.computeBoundingSphere();
+  arms.computeBoundingSphere();
   bulbs.computeBoundingSphere();
-  scene.add(poles, bulbs);
+  scene.add(poles, arms, bulbs);
+
+  // 12. MASSIVE MODERN CITY: Sidewalks, Crosswalk Stripes, Detailed Skyscrapers & Distant Skyline
+  const sidewalkWalkMat = new THREE.MeshStandardMaterial({
+    map: textures.sidewalkMap,
+    color: 0xd8dee6,
+    roughness: 0.78,
+    metalness: 0.06,
+  });
+  const plazaCurbMat = new THREE.MeshStandardMaterial({ color: 0x9aa4b0, roughness: 0.85 });
+
+  // Raised concrete sidewalks lining both central boulevards (skip central intersection)
+  const swSegments: [number, number, number, number][] = [
+    [-70, -10.8, 108, 3.6], [70, -10.8, 108, 3.6],
+    [-70, 10.8, 108, 3.6], [70, 10.8, 108, 3.6],
+    [-10.8, -70, 3.6, 108], [-10.8, 70, 3.6, 108],
+    [10.8, -70, 3.6, 108], [10.8, 70, 3.6, 108],
+  ];
+  swSegments.forEach(([sx, sz, sw, sd]) => {
+    const swMesh = new THREE.Mesh(new THREE.BoxGeometry(sw, 0.22, sd), sidewalkWalkMat);
+    swMesh.position.set(sx, 0.11, sz);
+    swMesh.receiveShadow = true;
+    scene.add(swMesh);
+  });
+
+  // Crisp zebra crosswalk stripes at the central intersection
+  const zebraGeo = new THREE.PlaneGeometry(0.75, 3.8);
+  zebraGeo.rotateX(-Math.PI / 2);
+  const zebraCoords: [number, number, number][] = [];
+  for (let o = -6.5; o <= 6.5; o += 1.85) {
+    zebraCoords.push([o, 11.4, 0], [o, -11.4, 0], [11.4, o, Math.PI / 2], [-11.4, o, Math.PI / 2]);
+  }
+  const zebras = new THREE.InstancedMesh(zebraGeo, whiteLineMat, zebraCoords.length);
+  zebraCoords.forEach(([zx, zz, ry], i) => {
+    dummy.position.set(zx, 0.068, zz);
+    dummy.rotation.set(0, ry, 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    zebras.setMatrixAt(i, dummy.matrix);
+  });
+  zebras.instanceMatrix.needsUpdate = true;
+  scene.add(zebras);
+
+  // Detailed multi-tier modern skyscraper materials (reflective glass, limestone, concrete office)
+  const glassTowerMat = new THREE.MeshStandardMaterial({
+    map: textures.buildingGlassMap,
+    color: 0xdff0ff,
+    roughness: 0.16,
+    metalness: 0.72,
+    envMapIntensity: 1.55,
+  });
+  const warmTowerMat = new THREE.MeshStandardMaterial({
+    map: textures.buildingWarmMap,
+    color: 0xeee5d6,
+    roughness: 0.62,
+    metalness: 0.12,
+  });
+  const modernTowerMat = new THREE.MeshStandardMaterial({
+    map: textures.buildingModernMap,
+    color: 0xd2dae2,
+    roughness: 0.42,
+    metalness: 0.36,
+    envMapIntensity: 1.1,
+  });
+  const podiumMat = new THREE.MeshStandardMaterial({ color: 0x26303d, roughness: 0.48, metalness: 0.42 });
+  const roofTrimMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+  const amberTrimMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
+  const spireMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, metalness: 0.9, roughness: 0.2 });
+
+  // City blocks carefully clear of Garage, RP stores, Parking Lot, Ramps & Roads
+  const rawCityTowers: { x: number; z: number; w: number; d: number; h: number; style: 'glass' | 'modern' | 'warm'; spire?: boolean }[] = [
+    // NW Financial District (north of mid cross road z=-68)
+    { x: -102, z: -102, w: 20, d: 18, h: 74, style: 'glass', spire: true },
+    { x: -74, z: -104, w: 18, d: 16, h: 52, style: 'modern' },
+    { x: -46, z: -104, w: 19, d: 17, h: 66, style: 'glass', spire: true },
+    { x: -25, z: -102, w: 14, d: 16, h: 42, style: 'warm' },
+    { x: -104, z: -36, w: 18, d: 22, h: 48, style: 'modern' },
+    // NE Tech Plaza (north of Dealership & Café)
+    { x: 32, z: -104, w: 18, d: 18, h: 82, style: 'glass', spire: true },
+    { x: 60, z: -102, w: 22, d: 18, h: 60, style: 'modern' },
+    { x: 92, z: -102, w: 20, d: 20, h: 92, style: 'glass', spire: true },
+    { x: 112, z: -64, w: 16, d: 20, h: 54, style: 'modern' },
+    { x: 36, z: -62, w: 20, d: 16, h: 44, style: 'warm' },
+    { x: 74, z: -62, w: 18, d: 16, h: 68, style: 'glass' },
+    // SW Downtown District (south of Apex Fresh Market)
+    { x: -104, z: 38, w: 18, d: 20, h: 58, style: 'glass' },
+    { x: -104, z: 72, w: 20, d: 22, h: 86, style: 'glass', spire: true },
+    { x: -104, z: 106, w: 18, d: 18, h: 50, style: 'modern' },
+    { x: -72, z: 54, w: 20, d: 18, h: 46, style: 'warm' },
+    { x: -72, z: 98, w: 22, d: 20, h: 72, style: 'glass', spire: true },
+    { x: -40, z: 98, w: 20, d: 18, h: 62, style: 'modern' },
+    // SE Harborfront Towers (south of Precision Parking Lot)
+    { x: 36, z: 98, w: 22, d: 20, h: 78, style: 'glass', spire: true },
+    { x: 68, z: 100, w: 20, d: 18, h: 56, style: 'modern' },
+    { x: 100, z: 98, w: 20, d: 20, h: 68, style: 'glass' },
+    { x: 114, z: 42, w: 14, d: 24, h: 44, style: 'warm' },
+  ];
+  const cityTowers = rawCityTowers;
+
+  cityTowers.forEach((tw, idx) => {
+    const g = new THREE.Group();
+    g.position.set(tw.x, 0, tw.z);
+
+    // Concrete plaza pad under skyscraper
+    const plaza = new THREE.Mesh(new THREE.BoxGeometry(tw.w + 6, 0.2, tw.d + 6), sidewalkWalkMat);
+    plaza.position.y = 0.1;
+    plaza.receiveShadow = true;
+    g.add(plaza);
+
+    // Sleek lobby podium base
+    const podH = 6.2;
+    const pod = new THREE.Mesh(new THREE.BoxGeometry(tw.w + 1.8, podH, tw.d + 1.8), podiumMat);
+    pod.position.y = podH / 2 + 0.1;
+    pod.receiveShadow = true;
+    g.add(pod);
+
+    // Main shaft with reflective skyscraper facade
+    const shaftMat = tw.style === 'glass' ? glassTowerMat : tw.style === 'modern' ? modernTowerMat : warmTowerMat;
+    const shaft = new THREE.Mesh(new THREE.BoxGeometry(tw.w, tw.h, tw.d), shaftMat);
+    shaft.position.y = podH + tw.h / 2;
+    shaft.castShadow = false; // keep mobile 60 FPS buttery smooth while cars/props cast crisp shadows
+    shaft.receiveShadow = true;
+    g.add(shaft);
+
+    // Recessed architectural penthouse crown
+    const topH = Math.max(4.5, tw.h * 0.12);
+    const crown = new THREE.Mesh(new THREE.BoxGeometry(tw.w * 0.72, topH, tw.d * 0.72), tw.style === 'warm' ? plazaCurbMat : podiumMat);
+    crown.position.y = podH + tw.h + topH / 2;
+    g.add(crown);
+
+    // Crisp illuminated roofline trim strip
+    const trim = new THREE.Mesh(
+      new THREE.BoxGeometry(tw.w + 0.4, 0.55, tw.d + 0.4),
+      idx % 3 === 0 ? amberTrimMat : roofTrimMat,
+    );
+    trim.position.y = podH + tw.h - 0.1;
+    g.add(trim);
+
+    // Optional slender antenna spire on flagship skyscrapers
+    if (tw.spire) {
+      const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.45, 16, 8), spireMat);
+      spire.position.y = podH + tw.h + topH + 8;
+      g.add(spire);
+      const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.45, 8, 8), new THREE.MeshBasicMaterial({ color: 0xf43f5e }));
+      beacon.position.y = podH + tw.h + topH + 16;
+      g.add(beacon);
+    }
+
+    scene.add(g);
+    colliders.push({
+      id: `city_tw_${idx}`,
+      minX: tw.x - (tw.w + 1.8) / 2,
+      maxX: tw.x + (tw.w + 1.8) / 2,
+      minZ: tw.z - (tw.d + 1.8) / 2,
+      maxZ: tw.z + (tw.d + 1.8) / 2,
+      height: podH + tw.h,
+      tag: 'building',
+    });
+  });
+
+  // Massive Distant City Skyline Ring (52 instanced skyscrapers framing the horizon!)
+  const distSkylineData: { x: number; z: number; w: number; d: number; h: number }[] = [];
+  for (let i = 0; i < 64; i++) {
+    const ang = (i / 64) * Math.PI * 2;
+    // Leave east coast open so the reflective ocean gleams clearly!
+    if (Math.cos(ang) > 0.62 && Math.abs(Math.sin(ang)) < 0.72) continue;
+    const rad = 180 + ((i * 37) % 86);
+    const sx = Math.cos(ang) * rad;
+    const sz = Math.sin(ang) * rad;
+    distSkylineData.push({
+      x: sx,
+      z: sz,
+      w: 16 + ((i * 19) % 16),
+      d: 16 + ((i * 23) % 16),
+      h: 34 + ((i * 41) % 92),
+    });
+  }
+  const distGeo = new THREE.BoxGeometry(1, 1, 1);
+  const distMat = new THREE.MeshStandardMaterial({
+    map: textures.buildingGlassMap,
+    color: 0xffffff,
+    roughness: 0.25,
+    metalness: 0.58,
+    envMapIntensity: 1.25,
+  });
+  const distTowers = new THREE.InstancedMesh(distGeo, distMat, distSkylineData.length);
+  distSkylineData.forEach((dt, i) => {
+    dummy.position.set(dt.x, dt.h / 2, dt.z);
+    dummy.rotation.set(0, ((i * 17) % 4) * (Math.PI / 2), 0);
+    dummy.scale.set(dt.w, dt.h, dt.d);
+    dummy.updateMatrix();
+    distTowers.setMatrixAt(i, dummy.matrix);
+    tint.setHSL(0.57 + ((i * 3) % 5) * 0.015, 0.14, 0.58 + ((i * 7) % 5) * 0.07);
+    distTowers.setColorAt(i, tint);
+  });
+  distTowers.instanceMatrix.needsUpdate = true;
+  if (distTowers.instanceColor) distTowers.instanceColor.needsUpdate = true;
+  distTowers.computeBoundingSphere();
+  scene.add(distTowers);
 
   return {
     colliders,

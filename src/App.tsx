@@ -9,6 +9,7 @@ import {
   DoorOpen,
   Gift,
   Globe,
+  Headphones,
   Home,
   Lightbulb,
   Lock,
@@ -16,10 +17,13 @@ import {
   MapPin,
   Moon,
   MoreHorizontal,
+  Pause,
   Play,
   RotateCw,
   Settings,
   ShoppingBag,
+  SkipBack,
+  SkipForward,
   SlidersHorizontal,
   Snowflake,
   Sparkles,
@@ -49,6 +53,8 @@ import { SteeringWheel } from './components/SteeringWheel';
 import { TouchJoystick } from './components/TouchJoystick';
 import { auth, googleProvider } from './firebase';
 import { DrivingEngine } from './game/DrivingEngine';
+import { LOFI_TRACKS, LofiPlayer } from './game/lofi';
+import { LOFI_TRACKS, LofiPlayer } from './game/lofi';
 import {
   CAR_PRICES,
   CRUISE_REWARD,
@@ -149,10 +155,10 @@ const INITIAL_HUD: HudState = {
   raceElapsedSec: 0,
   raceResults: [],
   raceWon: false,
-  weather: 'cloudy',
+  weather: 'sun',
   timeOfDay: 'day',
   autoCycle: true,
-  clockLabel: '14:00',
+  clockLabel: '13:30',
 };
 
 const STORAGE_KEY = 'apex_drive_prefs_v1';
@@ -223,8 +229,41 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [camPanelOpen, setCamPanelOpen] = useState(false);
   const [weatherPanelOpen, setWeatherPanelOpen] = useState(false);
+  const [lofiOpen, setLofiOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [pauseOpen, setPauseOpen] = useState(false);
   const [audioOn, setAudioOn] = useState(true);
+  const [lofiPlaying, setLofiPlaying] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem('apex_lofi_prefs_v1');
+      if (!raw) return true;
+      const parsed = JSON.parse(raw) as { playing?: boolean };
+      return parsed.playing !== false;
+    } catch {
+      return true;
+    }
+  });
+  const [lofiTrackIdx, setLofiTrackIdx] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('apex_lofi_prefs_v1');
+      if (!raw) return 0;
+      const parsed = JSON.parse(raw) as { trackIdx?: number };
+      return typeof parsed.trackIdx === 'number' ? parsed.trackIdx % LOFI_TRACKS.length : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [lofiVolume, setLofiVolume] = useState<number>(() => {
+    try {
+      const raw = localStorage.getItem('apex_lofi_prefs_v1');
+      if (!raw) return 0.45;
+      const parsed = JSON.parse(raw) as { volume?: number };
+      return typeof parsed.volume === 'number' ? Math.max(0, Math.min(1, parsed.volume)) : 0.45;
+    } catch {
+      return 0.45;
+    }
+  });
+  const lofiRef = useRef<LofiPlayer | null>(null);
   const [selectedPaints, setSelectedPaints] = useState<Record<CarId, number>>(initialPrefs.current.paints);
   const [buttonScale, setButtonScale] = useState<number>(initialPrefs.current.buttonScale);
   const [steerMode, setSteerMode] = useState<SteeringMode>(initialPrefs.current.steerMode);
@@ -936,7 +975,9 @@ export default function App() {
     setTiltSteerVis(0);
     setCamPanelOpen(false);
     setWeatherPanelOpen(false);
+    setLofiOpen(false);
     setMoreOpen(false);
+    setPauseOpen(false);
     setRpMenuOpen(false);
     setRpPlaceOpen(null);
     setGarageOpen(false);
@@ -946,6 +987,57 @@ export default function App() {
     winRecordedRef.current = false;
     engineRef.current?.setPlayScope('offline');
     engineRef.current?.returnToMenu();
+  }, []);
+
+  // Lo-Fi Chillhop Radio lifecycle & sync
+  useEffect(() => {
+    const player = new LofiPlayer();
+    lofiRef.current = player;
+    player.setTrackIndex(lofiTrackIdx);
+    player.setVolume(lofiVolume);
+    return () => {
+      player.dispose();
+      lofiRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        'apex_lofi_prefs_v1',
+        JSON.stringify({ playing: lofiPlaying, trackIdx: lofiTrackIdx, volume: lofiVolume })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }, [lofiPlaying, lofiTrackIdx, lofiVolume]);
+
+  useEffect(() => {
+    const p = lofiRef.current;
+    if (!p) return;
+    p.setTrackIndex(lofiTrackIdx);
+  }, [lofiTrackIdx]);
+
+  useEffect(() => {
+    const p = lofiRef.current;
+    if (!p) return;
+    p.setVolume(lofiVolume);
+  }, [lofiVolume]);
+
+  useEffect(() => {
+    const p = lofiRef.current;
+    if (!p) return;
+    p.setMuted(!audioOn);
+    p.setPlaying(hud.started && lofiPlaying && audioOn);
+  }, [hud.started, lofiPlaying, audioOn]);
+
+  useEffect(() => {
+    lofiRef.current?.setWeatherIsRain(hud.weather === 'rain');
+  }, [hud.weather]);
+
+  const currentLofiTrack = LOFI_TRACKS[lofiTrackIdx] ?? LOFI_TRACKS[0];
+  const stepLofiTrack = useCallback((delta: number) => {
+    setLofiTrackIdx((idx) => (idx + delta + LOFI_TRACKS.length) % LOFI_TRACKS.length);
   }, []);
 
   const handleGasDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -1236,30 +1328,138 @@ export default function App() {
         </div>
       )}
 
-      {/* Active In-Game HUD */}
+      {/* Active In-Game HUD (Clean PS4 Landscape Driving Layout) */}
       {hud.started && (
         <div className="hud-safe pointer-events-none fixed inset-0 z-20 flex flex-col justify-between md:p-3.5">
-          {/* TOP ROW: Minimap (left) · Parking / Mode badge (center) · Controls (right — Fixed Cam kept, Restart removed!) */}
+          {/* TOP ROW: Minimap (left) · Speedometer KM/H + P/R/N/D (center) · Cash + Sign In/Gift + Pause (right) */}
           <div className="flex items-start justify-between gap-2">
-            {/* Top-Left Minimap showing Garage */}
-            <div className="pointer-events-auto shrink-0">
-              <Minimap
-                playerX={hud.playerX}
-                playerZ={hud.playerZ}
-                playerHeading={hud.playerHeading}
-                inCar={hud.inCar}
-                gameMode={hud.gameMode}
-                parkingIndex={hud.parkingIndex}
-                garageDistanceM={hud.garageDistanceM}
-                carsMap={hud.carsMap}
-                opponentsMap={hud.opponentsMap}
-                activeDeliveryTarget={hud.activeDeliveryTarget}
-                onTapGarage={() => engineRef.current?.teleportToGarage()}
-              />
+            {/* Top-Left: Minimap + Left-Edge Camera Button */}
+            <div className="flex flex-col items-start gap-1.5 shrink-0">
+              <div className="pointer-events-auto">
+                <Minimap
+                  playerX={hud.playerX}
+                  playerZ={hud.playerZ}
+                  playerHeading={hud.playerHeading}
+                  inCar={hud.inCar}
+                  gameMode={hud.gameMode}
+                  parkingIndex={hud.parkingIndex}
+                  garageDistanceM={hud.garageDistanceM}
+                  carsMap={hud.carsMap}
+                  opponentsMap={hud.opponentsMap}
+                  activeDeliveryTarget={hud.activeDeliveryTarget}
+                  onTapGarage={() => engineRef.current?.teleportToGarage()}
+                />
+              </div>
+
+              {/* Camera button on the left */}
+              {hud.inCar && (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="pointer-events-auto flex flex-col items-start gap-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const order: CameraMode[] = ['chase', 'far', 'cockpit', 'hood', 'orbit'];
+                      const next = order[(order.indexOf(camSettings.mode) + 1) % order.length];
+                      updateCam({ mode: next });
+                    }}
+                    title="Change Camera Angle (C)"
+                    className="flex items-center gap-1.5 rounded-xl border border-white/30 bg-slate-950/90 hover:bg-slate-800 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-xl capitalize whitespace-nowrap"
+                  >
+                    <Camera className="w-4 h-4 text-sky-400" />
+                    <span>{camSettings.mode}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateCam({ fixedCam: !camSettings.fixedCam })}
+                    className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] font-bold shadow-lg whitespace-nowrap transition-colors ${
+                      camSettings.fixedCam
+                        ? 'border-amber-300 bg-amber-500 text-slate-950'
+                        : 'border-white/25 bg-slate-950/88 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    {camSettings.fixedCam ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                    Fixed Cam
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Top-Center: Wallet, Delivery, Race HUD / Parking progress / Toast */}
+            {/* Top-Center: Speedometer KM/H + Gear Indicator (P R N D) + Toasts & Mode Badges */}
             <div className="flex flex-col items-center gap-1 min-w-0">
+              {hud.inCar ? (
+                <div
+                  onPointerDown={(e) => e.stopPropagation()}
+                  className="pointer-events-auto flex flex-col items-center rounded-2xl border border-white/25 bg-slate-950/90 px-3.5 sm:px-5 py-1.5 shadow-2xl min-w-[148px] sm:min-w-[210px]"
+                >
+                  <div className="flex items-baseline gap-1.5 sm:gap-2">
+                    <span className="font-mono-num text-2xl sm:text-4xl font-bold leading-none text-white tracking-tight">
+                      {hud.speedKmh}
+                    </span>
+                    <span className="text-[10px] sm:text-xs font-bold text-sky-300 tracking-wide">
+                      KM/H
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                    <div
+                      className="h-full transition-all duration-75"
+                      style={{
+                        width: `${Math.round(rpmRatio * 100)}%`,
+                        backgroundColor: rpmColor,
+                      }}
+                    />
+                  </div>
+                  {/* P / R / N / D Gear Indicator Strip */}
+                  <div className="mt-1 flex items-center justify-center gap-1 sm:gap-1.5 w-full">
+                    {(['P', 'R', 'N', 'D'] as AutoGear[]).map((g) => {
+                      const active = hud.transmission === 'auto'
+                        ? hud.autoGear === g
+                        : g === 'R'
+                          ? hud.manualGear === 'R'
+                          : g === 'N'
+                            ? hud.manualGear === 'N'
+                            : g === 'D' && hud.manualGear !== 'R' && hud.manualGear !== 'N';
+                      return (
+                        <button
+                          key={g}
+                          type="button"
+                          onClick={() => {
+                            if (hud.transmission === 'auto') {
+                              handleAutoGear(g);
+                            } else {
+                              if (g === 'R') handleManualGear('R');
+                              else if (g === 'N' || g === 'P') handleManualGear('N');
+                              else handleManualGear('1');
+                            }
+                          }}
+                          className={`px-1.5 sm:px-2 py-0.5 rounded text-[10px] sm:text-[11px] font-display font-bold leading-none transition-colors ${
+                            active
+                              ? g === 'R'
+                                ? 'bg-rose-500 text-white shadow'
+                                : g === 'P'
+                                  ? 'bg-sky-500 text-slate-950 shadow'
+                                  : g === 'N'
+                                    ? 'bg-slate-200 text-slate-950 shadow'
+                                    : 'bg-amber-400 text-slate-950 shadow'
+                              : 'text-slate-500 hover:text-slate-200'
+                          }`}
+                        >
+                          {g}
+                        </button>
+                      );
+                    })}
+                    <span className="ml-1 font-mono-num text-[10px] font-bold text-amber-300">
+                      {hud.gearDisplay}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-lg bg-slate-950/92 border border-cyan-400/50 px-2.5 py-1 text-[10px] sm:text-[11px] font-medium text-cyan-200 whitespace-nowrap">
+                  On Foot · Drag to look
+                </div>
+              )}
+
               {rewardToast && (
                 <div className="rounded-xl border border-emerald-400/60 bg-slate-950/95 px-3 py-1 text-[11px] sm:text-xs font-bold text-emerald-300 shadow-2xl whitespace-nowrap">
                   {rewardToast}
@@ -1317,451 +1517,316 @@ export default function App() {
                   </div>
                 </div>
               )}
-
-              {!hud.inCar && (
-                <div className="rounded-lg bg-slate-950/92 border border-cyan-400/50 px-2.5 py-1 text-[10px] sm:text-[11px] font-medium text-cyan-200 whitespace-nowrap">
-                  On Foot · Drag to look
-                </div>
-              )}
             </div>
 
-            {/* Top-Right Control Strip (Fixed Cam kept, NO Restart button!) */}
+            {/* Top-Right: Cash, Sign In / Gift, Pause Button + Right-Edge Vehicle Settings */}
             <div
               onPointerDown={(e) => e.stopPropagation()}
-              className="pointer-events-auto relative flex flex-wrap items-center justify-end gap-1 sm:gap-1.5 max-w-[74vw]"
+              className="pointer-events-auto relative flex flex-col items-end gap-1.5 shrink-0"
             >
-              {/* Offline / Online Scope Switch */}
-              <div className="flex items-center rounded-lg bg-slate-950/92 border border-white/30 p-0.5 shadow-lg">
+              <div className="flex items-center gap-1 sm:gap-1.5">
+                {/* Wallet Cash Readout */}
                 <button
                   type="button"
-                  onClick={() => handleSwitchScope('offline')}
-                  className={`px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-colors whitespace-nowrap ${
-                    hud.playScope === 'offline'
-                      ? 'bg-emerald-500 text-slate-950'
-                      : 'text-slate-200 hover:text-white'
+                  onClick={() => setRpPlaceOpen('dealership')}
+                  title="View Cash & Dealership"
+                  className={`flex items-center gap-1 rounded-xl border px-2 sm:px-2.5 py-1.5 text-[10px] sm:text-[11px] font-mono-num font-bold whitespace-nowrap shadow-lg ${
+                    wallet.isCreator
+                      ? 'border-amber-300 bg-amber-500/20 text-amber-300'
+                      : 'border-emerald-400/45 bg-slate-950/90 text-emerald-300 hover:bg-slate-800'
                   }`}
                 >
-                  Offline
+                  <Wallet className="w-3.5 h-3.5" />
+                  {wallet.isCreator ? '∞' : formatCash(wallet.cash, false)}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => handleSwitchScope('online')}
-                  className={`px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-colors whitespace-nowrap ${
-                    hud.playScope === 'online'
-                      ? 'bg-sky-500 text-slate-950'
-                      : 'text-slate-200 hover:text-white'
-                  }`}
-                >
-                  {connectedRoomId ? `Online (${connectedPlayerCount})` : 'Online'}
-                </button>
-              </div>
 
-              {/* Mode Switch: Free / Park / Race */}
-              <div className="flex items-center rounded-lg bg-slate-950/92 border border-white/30 p-0.5 shadow-lg">
-                <button
-                  type="button"
-                  onClick={() => handleSelectMode('free')}
-                  className={`px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-colors whitespace-nowrap ${
-                    hud.gameMode === 'free'
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-200 hover:text-white'
-                  }`}
-                >
-                  <span className="sm:hidden">Free</span>
-                  <span className="hidden sm:inline">Free World</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectMode('parking')}
-                  className={`px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-colors whitespace-nowrap ${
-                    hud.gameMode === 'parking'
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-200 hover:text-white'
-                  }`}
-                >
-                  <span className="sm:hidden">Park</span>
-                  <span className="hidden sm:inline">Parking</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSelectMode('race')}
-                  className={`px-1.5 sm:px-2 py-1 rounded-md text-[10px] sm:text-[11px] font-bold transition-colors whitespace-nowrap ${
-                    hud.gameMode === 'race'
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-200 hover:text-white'
-                  }`}
-                >
-                  Race
-                </button>
-              </div>
-
-              {/* Friends & Rooms Button */}
-              <button
-                type="button"
-                onClick={() => {
-                  setSocialInitialTab('rooms');
-                  setSocialOpen(true);
-                }}
-                className="relative flex items-center gap-1 rounded-lg border border-white/30 bg-slate-950/92 hover:bg-slate-800 px-2 py-1 text-[10px] sm:text-[11px] font-bold text-white whitespace-nowrap shadow-lg"
-              >
-                <Users className="w-3.5 h-3.5 text-sky-400" />
-                <span className="hidden sm:inline">Friends</span>
-                {pendingFriendCount > 0 && (
-                  <span className="rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
-                    {pendingFriendCount}
-                  </span>
-                )}
-              </button>
-
-              {/* Sign In (when guest) OR Gift Money Button (when signed in) */}
-              {!userSignedIn ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSocialInitialTab('rooms');
-                    setSocialOpen(true);
-                  }}
-                  className="flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-500 hover:bg-amber-400 px-2 py-1 text-[10px] sm:text-[11px] font-bold text-slate-950 whitespace-nowrap shadow-lg"
-                >
-                  <LogIn className="w-3 h-3" />
-                  Sign In
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSocialInitialTab('gifts');
-                    setSocialOpen(true);
-                  }}
-                  title="Gift Money & Incoming Gifts"
-                  className="relative flex items-center gap-1 rounded-lg border border-emerald-400/50 bg-slate-950/92 hover:bg-slate-800 px-2 py-1 text-[10px] sm:text-[11px] font-bold text-emerald-300 whitespace-nowrap shadow-lg"
-                >
-                  <Gift className="w-3 h-3" />
-                  <span className="hidden sm:inline">Gift</span>
-                  {incomingGifts.length > 0 && (
-                    <span className="rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
-                      {incomingGifts.length}
-                    </span>
-                  )}
-                </button>
-              )}
-
-              {/* Wallet Cash Readout */}
-              <button
-                type="button"
-                onClick={() => setRpPlaceOpen('dealership')}
-                title="View Cash & Dealership"
-                className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] sm:text-[11px] font-mono-num font-bold whitespace-nowrap shadow-lg ${
-                  wallet.isCreator
-                    ? 'border-amber-300 bg-amber-500/20 text-amber-300'
-                    : 'border-emerald-400/45 bg-slate-950/92 text-emerald-300 hover:bg-slate-800'
-                }`}
-              >
-                <Wallet className="w-3 h-3" />
-                {wallet.isCreator ? '∞' : formatCash(wallet.cash, false)}
-              </button>
-
-              {/* RP Places Quick Dropdown */}
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRpMenuOpen((v) => !v);
-                    setCamPanelOpen(false);
-                    setWeatherPanelOpen(false);
-                    setMoreOpen(false);
-                  }}
-                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] sm:text-[11px] font-bold whitespace-nowrap shadow-lg transition-colors ${
-                    rpMenuOpen
-                      ? 'border-emerald-300 bg-emerald-500 text-slate-950'
-                      : 'border-white/30 bg-slate-950/92 text-white hover:bg-slate-800'
-                  }`}
-                >
-                  <MapPin className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="hidden sm:inline">Places</span>
-                </button>
-                {rpMenuOpen && (
-                  <div className="absolute right-0 top-full mt-1.5 z-40 w-56 rounded-xl border border-white/25 bg-slate-950 p-2 shadow-2xl space-y-1.5">
-                    {RP_PLACES.map((pl) => {
-                      const PIcon =
-                        pl.id === 'supermarket'
-                          ? ShoppingBag
-                          : pl.id === 'dealership'
-                            ? CarFront
-                            : Coffee;
-                      return (
-                        <div
-                          key={pl.id}
-                          className="flex items-center justify-between gap-1 rounded-lg border border-white/10 bg-slate-900 px-2 py-1.5"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRpMenuOpen(false);
-                              setRpPlaceOpen(pl.id);
-                            }}
-                            className="flex items-center gap-1.5 text-left text-[11px] font-bold text-white hover:text-amber-300 truncate"
-                          >
-                            <PIcon className="w-3.5 h-3.5 shrink-0" style={{ color: pl.accentHex }} />
-                            <span className="truncate">{pl.shortLabel}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRpMenuOpen(false);
-                              engineRef.current?.teleportToRpPlace(pl.id);
-                            }}
-                            className="rounded bg-slate-800 hover:bg-slate-700 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 whitespace-nowrap"
-                          >
-                            Go
-                          </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-
-              {/* Garage Button */}
-              <button
-                type="button"
-                onClick={() => setGarageOpen(true)}
-                className="flex items-center gap-1 rounded-lg border border-white/30 bg-slate-950/92 hover:bg-slate-800 px-2 py-1 text-[10px] sm:text-[11px] font-bold text-white whitespace-nowrap shadow-lg"
-              >
-                <Warehouse className="w-3.5 h-3.5 text-amber-400" />
-                <span className="hidden sm:inline">Garage</span>
-              </button>
-
-              {/* Fixed Cam Toggle (explicitly kept!) */}
-              {hud.inCar && (
-                <button
-                  type="button"
-                  onClick={() => updateCam({ fixedCam: !camSettings.fixedCam })}
-                  className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] sm:text-[11px] font-bold whitespace-nowrap transition-colors shadow-lg ${
-                    camSettings.fixedCam
-                      ? 'border-amber-300 bg-amber-500 text-slate-950'
-                      : 'border-white/30 bg-slate-950/92 text-white hover:bg-slate-800'
-                  }`}
-                >
-                  {camSettings.fixedCam ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
-                  Fixed Cam
-                </button>
-              )}
-
-              {/* Exit / Enter Car Button */}
-              <button
-                type="button"
-                onClick={() => engineRef.current?.toggleExitEnterCar()}
-                disabled={!hud.inCar && !hud.nearCarId}
-                className={`flex items-center gap-1 rounded-lg border px-2 py-1 text-[10px] sm:text-[11px] font-bold whitespace-nowrap transition-colors shadow-lg ${
-                  !hud.inCar && hud.nearCarId
-                    ? 'border-emerald-300 bg-emerald-500 text-slate-950'
-                    : !hud.inCar
-                      ? 'border-white/15 bg-slate-950/75 text-slate-400 cursor-not-allowed'
-                      : 'border-white/30 bg-slate-950/92 text-white hover:bg-slate-800'
-                }`}
-              >
-                {hud.inCar ? <DoorOpen className="w-3.5 h-3.5 text-rose-400" /> : <CarFront className="w-3.5 h-3.5" />}
-                {hud.inCar
-                  ? 'Exit Car'
-                  : hud.nearCarId
-                    ? `Enter ${CAR_SPECS[hud.nearCarId].name}`
-                    : 'Walk'}
-              </button>
-
-              {/* Inline secondary controls on large desktop */}
-              <div className="hidden xl:flex items-center gap-1.5">
-                {hud.inCar && (
+                {/* Sign In (guest) OR Gift (signed in) */}
+                {!userSignedIn ? (
                   <button
                     type="button"
                     onClick={() => {
-                      const order: CameraMode[] = ['chase', 'far', 'cockpit', 'hood', 'orbit'];
-                      const next = order[(order.indexOf(camSettings.mode) + 1) % order.length];
-                      updateCam({ mode: next });
+                      setSocialInitialTab('rooms');
+                      setSocialOpen(true);
                     }}
-                    title="Switch Camera View (C)"
-                    className="flex items-center gap-1 rounded-lg border border-white/30 bg-slate-950/92 hover:bg-slate-800 px-2 py-1 text-[11px] font-bold text-white whitespace-nowrap capitalize shadow-lg"
+                    className="flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-500 hover:bg-amber-400 px-2.5 py-1.5 text-[10px] sm:text-[11px] font-bold text-slate-950 whitespace-nowrap shadow-lg"
                   >
-                    <Camera className="w-3.5 h-3.5 text-sky-400" />
-                    {camSettings.mode}
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Sign In</span>
                   </button>
-                )}
-
-                {hud.inCar && (
+                ) : (
                   <button
                     type="button"
-                    onClick={() => setCamPanelOpen((v) => !v)}
-                    title="Adjust Camera View"
-                    aria-label="Adjust Camera View"
-                    className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors shadow-lg ${
-                      camPanelOpen
-                        ? 'border-amber-300 bg-amber-500 text-slate-950'
-                        : 'border-white/30 bg-slate-950/92 text-white hover:bg-slate-800'
-                    }`}
+                    onClick={() => {
+                      setSocialInitialTab('gifts');
+                      setSocialOpen(true);
+                    }}
+                    title="Gift Money"
+                    className="relative flex items-center gap-1 rounded-xl border border-emerald-400/50 bg-slate-950/90 hover:bg-slate-800 px-2 py-1.5 text-[10px] sm:text-[11px] font-bold text-emerald-300 whitespace-nowrap shadow-lg"
                   >
-                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <Gift className="w-3.5 h-3.5" />
+                    {incomingGifts.length > 0 && (
+                      <span className="rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                        {incomingGifts.length}
+                      </span>
+                    )}
                   </button>
                 )}
 
-                {hud.inCar && (
-                  <button
-                    type="button"
-                    onClick={() => engineRef.current?.toggleLights()}
-                    aria-label="Toggle headlights"
-                    className={`w-7 h-7 rounded-lg border flex items-center justify-center transition-colors shadow-lg ${
-                      hud.lightsOn
-                        ? 'border-amber-300 bg-amber-500 text-slate-950'
-                        : 'border-white/30 bg-slate-950/92 text-white hover:bg-slate-800'
-                    }`}
-                  >
-                    <Lightbulb className="w-3.5 h-3.5" />
-                  </button>
-                )}
-
+                {/* Pause Button (top right) */}
                 <button
                   type="button"
                   onClick={() => {
-                    const next = !audioOn;
-                    setAudioOn(next);
-                    engineRef.current?.setAudioEnabled(next);
+                    setPauseOpen((v) => !v);
+                    setCamPanelOpen(false);
+                    setWeatherPanelOpen(false);
+                    setLofiOpen(false);
+                    setRpMenuOpen(false);
+                    setMoreOpen(false);
                   }}
-                  aria-label="Toggle audio"
-                  className="w-7 h-7 rounded-lg border border-white/30 bg-slate-950/92 hover:bg-slate-800 flex items-center justify-center text-white shadow-lg"
+                  aria-label="Pause Menu"
+                  title="Pause Game"
+                  className="flex items-center justify-center gap-1 rounded-xl border border-white/35 bg-slate-950/92 hover:bg-slate-800 px-2.5 py-1.5 text-xs font-bold text-white shadow-xl"
                 >
-                  {audioOn ? <Volume2 className="w-3.5 h-3.5" /> : <VolumeX className="w-3.5 h-3.5 text-slate-400" />}
+                  <Pause className="w-4 h-4 text-amber-400 fill-amber-400" />
+                  <span className="hidden sm:inline">Pause</span>
                 </button>
-
-                <button
-                  type="button"
-                  onClick={() => setSettingsOpen(true)}
-                  aria-label="Game Settings"
-                  title="Button Size & Steering Settings"
-                  className="w-7 h-7 rounded-lg border border-white/30 bg-slate-950/92 hover:bg-slate-800 flex items-center justify-center text-sky-400 shadow-lg"
-                >
-                  <Settings className="w-3.5 h-3.5" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setShopOpen(true)}
-                  aria-label="Store and Support"
-                  title="Store and Support"
-                  className="w-7 h-7 rounded-lg border border-white/30 bg-slate-950/92 hover:bg-slate-800 flex items-center justify-center text-amber-400 shadow-lg"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                </button>
-
-                <PWAInstallButton compact />
               </div>
 
-              {/* Weather & Time Cycle Button (visible on mobile & desktop) */}
-              <button
-                type="button"
-                onClick={() => {
-                  setWeatherPanelOpen((v) => !v);
-                  setCamPanelOpen(false);
-                  setMoreOpen(false);
-                }}
-                aria-label="Weather and Time"
-                title="Weather & Day/Night Cycle"
-                className={`h-7 px-2 rounded-lg border flex items-center gap-1 text-[10px] sm:text-[11px] font-bold transition-colors shadow-lg whitespace-nowrap ${
-                  weatherPanelOpen
-                    ? 'border-amber-300 bg-amber-500 text-slate-950'
-                    : 'border-white/30 bg-slate-950/92 text-white hover:bg-slate-800'
-                }`}
-              >
-                <WeatherIcon
-                  className={`w-3.5 h-3.5 ${
-                    weatherPanelOpen
-                      ? 'text-slate-950'
-                      : hud.weather === 'rain'
-                        ? 'text-sky-400'
-                        : hud.weather === 'snow'
-                          ? 'text-cyan-200'
-                          : hud.timeOfDay === 'night'
-                            ? 'text-indigo-300'
-                            : 'text-amber-300'
-                  }`}
-                />
-                <span className="hidden sm:inline font-mono-num">{hud.clockLabel}</span>
-              </button>
+              {/* Right-Edge Vehicle Settings + Lo-Fi Radio + Weather + Settings + Headlights + Exit/Enter Car */}
+              <div className="flex flex-col items-end gap-1">
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLofiOpen((v) => !v);
+                      setWeatherPanelOpen(false);
+                      setCamPanelOpen(false);
+                    }}
+                    title={`Lo-Fi Radio: ${currentLofiTrack.title}`}
+                    aria-label="Lo-Fi Radio"
+                    className={`flex items-center gap-1 rounded-xl border px-2 py-1.5 text-[10px] font-bold shadow-xl whitespace-nowrap transition-colors ${
+                      lofiPlaying && audioOn
+                        ? 'border-violet-300/75 bg-violet-600/90 text-white hover:bg-violet-500'
+                        : 'border-white/25 bg-slate-950/90 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <Headphones className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Lo-Fi</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setWeatherPanelOpen((v) => !v);
+                      setLofiOpen(false);
+                      setCamPanelOpen(false);
+                    }}
+                    title="Weather & Time of Day"
+                    aria-label="Weather & Time"
+                    className={`flex items-center gap-1 rounded-xl border px-2 py-1.5 text-[10px] font-bold shadow-xl whitespace-nowrap transition-colors ${
+                      weatherPanelOpen
+                        ? 'border-amber-300 bg-amber-500 text-slate-950'
+                        : 'border-white/25 bg-slate-950/90 text-amber-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <WeatherIcon className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">{hud.clockLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGarageOpen(true)}
+                    title="Vehicle Settings, Garage & Cars"
+                    className="flex items-center gap-1.5 rounded-xl border border-white/30 bg-slate-950/90 hover:bg-slate-800 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-xl whitespace-nowrap"
+                  >
+                    <Warehouse className="w-3.5 h-3.5 text-amber-400" />
+                    <span>Vehicle</span>
+                  </button>
+                </div>
 
-              {/* Main Menu Button */}
-              <button
-                type="button"
-                onClick={handleReturnToMenu}
-                aria-label="Main Menu"
-                title="Return to Main Menu"
-                className="h-7 px-2 rounded-lg border border-white/30 bg-slate-950/92 hover:bg-slate-800 flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-white transition-colors shadow-lg whitespace-nowrap"
-              >
-                <Home className="w-3.5 h-3.5 text-rose-400" />
-                <span className="hidden sm:inline">Menu</span>
-              </button>
-
-              {/* Compact More Menu button on phones/tablets so buttons never block the car */}
-              <button
-                type="button"
-                onClick={() => {
-                  setMoreOpen((v) => !v);
-                  setCamPanelOpen(false);
-                  setWeatherPanelOpen(false);
-                }}
-                aria-label="More controls"
-                title="Camera, Lights, Audio & Store"
-                className={`xl:hidden h-7 px-2 rounded-lg border flex items-center gap-1 text-[10px] font-bold transition-colors shadow-lg ${
-                  moreOpen
-                    ? 'border-amber-300 bg-amber-500 text-slate-950'
-                    : 'border-white/30 bg-slate-950/92 text-white hover:bg-slate-800'
-                }`}
-              >
-                <MoreHorizontal className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">More</span>
-              </button>
-
-              {/* More Controls Popover (Mobile / Tablet) */}
-              {moreOpen && (
-                <div className="xl:hidden absolute right-0 top-full mt-1.5 z-40 w-52 rounded-xl border border-white/30 bg-slate-950/95 p-2 shadow-2xl grid grid-cols-2 gap-1.5">
-                  {hud.inCar && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const order: CameraMode[] = ['chase', 'far', 'cockpit', 'hood', 'orbit'];
-                        const next = order[(order.indexOf(camSettings.mode) + 1) % order.length];
-                        updateCam({ mode: next });
-                      }}
-                      className="flex items-center justify-center gap-1.5 rounded-lg border border-white/25 bg-slate-900 hover:bg-slate-800 px-2 py-2 text-[11px] font-semibold text-white capitalize"
-                    >
-                      <Camera className="w-3.5 h-3.5 text-sky-400" />
-                      {camSettings.mode}
-                    </button>
-                  )}
-                  {hud.inCar && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMoreOpen(false);
-                        setCamPanelOpen(true);
-                      }}
-                      className="flex items-center justify-center gap-1.5 rounded-lg border border-white/25 bg-slate-900 hover:bg-slate-800 px-2 py-2 text-[11px] font-semibold text-white"
-                    >
-                      <SlidersHorizontal className="w-3.5 h-3.5 text-amber-400" />
-                      Cam Zoom
-                    </button>
-                  )}
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    title="Steering & Button Size Settings"
+                    aria-label="Controls Settings"
+                    className="w-8 h-8 rounded-lg border border-white/25 bg-slate-950/88 hover:bg-slate-800 flex items-center justify-center text-sky-400 shadow-lg"
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                  </button>
                   {hud.inCar && (
                     <button
                       type="button"
                       onClick={() => engineRef.current?.toggleLights()}
-                      className={`flex items-center justify-center gap-1.5 rounded-lg border px-2 py-2 text-[11px] font-semibold ${
+                      aria-label="Toggle headlights"
+                      title="Headlights"
+                      className={`w-8 h-8 rounded-lg border flex items-center justify-center shadow-lg transition-colors ${
                         hud.lightsOn
                           ? 'border-amber-300 bg-amber-500 text-slate-950'
-                          : 'border-white/25 bg-slate-900 text-white'
+                          : 'border-white/25 bg-slate-950/88 text-white hover:bg-slate-800'
                       }`}
                     >
                       <Lightbulb className="w-3.5 h-3.5" />
-                      Lights
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={() => engineRef.current?.toggleExitEnterCar()}
+                    disabled={!hud.inCar && !hud.nearCarId}
+                    className={`flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[10px] font-bold whitespace-nowrap shadow-lg transition-colors ${
+                      !hud.inCar && hud.nearCarId
+                        ? 'border-emerald-300 bg-emerald-500 text-slate-950'
+                        : !hud.inCar
+                          ? 'border-white/15 bg-slate-950/75 text-slate-400 cursor-not-allowed'
+                          : 'border-white/25 bg-slate-950/88 text-white hover:bg-slate-800'
+                    }`}
+                  >
+                    {hud.inCar ? <DoorOpen className="w-3.5 h-3.5 text-rose-400" /> : <CarFront className="w-3.5 h-3.5" />}
+                    {hud.inCar
+                      ? 'Exit'
+                      : hud.nearCarId
+                        ? `Enter`
+                        : 'Walk'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Sleek Pause Menu Overlay (keeps all original modes, RP stores, friends, weather, audio & main menu!) */}
+          {pauseOpen && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-3"
+            >
+              <div className="w-full max-w-lg rounded-2xl border border-white/20 bg-slate-950 p-4 sm:p-5 text-white shadow-2xl max-h-[90vh] overflow-y-auto space-y-3.5">
+                <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+                  <div>
+                    <h2 className="font-display text-xl font-bold leading-tight">Paused</h2>
+                    <p className="text-[11px] text-slate-400">
+                      {activeSpec.name} · {hud.playScope === 'online' ? `Online (${connectedPlayerCount})` : 'Offline'} · {hud.clockLabel}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPauseOpen(false)}
+                    className="flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-xs font-bold text-slate-950"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-slate-950" />
+                    Resume
+                  </button>
+                </div>
+
+                {/* Game Mode & Offline/Online Switch */}
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-xl border border-white/10 bg-slate-900 p-2 space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Game Mode</div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(['free', 'parking', 'race'] as GameMode[]).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => {
+                            handleSelectMode(m);
+                            setPauseOpen(false);
+                          }}
+                          className={`rounded-lg py-1.5 text-[10px] font-bold capitalize transition-colors ${
+                            hud.gameMode === m
+                              ? 'bg-amber-500 text-slate-950'
+                              : 'bg-slate-950 text-slate-200 hover:bg-slate-800'
+                          }`}
+                        >
+                          {m === 'free' ? 'Free' : m}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-white/10 bg-slate-900 p-2 space-y-1.5">
+                    <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Network</div>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchScope('offline')}
+                        className={`rounded-lg py-1.5 text-[10px] font-bold ${
+                          hud.playScope === 'offline' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-950 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        Offline
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleSwitchScope('online');
+                          setPauseOpen(false);
+                        }}
+                        className={`rounded-lg py-1.5 text-[10px] font-bold ${
+                          hud.playScope === 'online' ? 'bg-sky-500 text-slate-950' : 'bg-slate-950 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        Online
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quick Actions Grid */}
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPauseOpen(false);
+                      setGarageOpen(true);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 hover:bg-slate-800 py-2 text-xs font-bold text-amber-300"
+                  >
+                    <Warehouse className="w-3.5 h-3.5" />
+                    Garage &amp; Cars
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPauseOpen(false);
+                      setSettingsOpen(true);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 hover:bg-slate-800 py-2 text-xs font-bold text-sky-300"
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                    Controls &amp; Size
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPauseOpen(false);
+                      setCamPanelOpen(true);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 hover:bg-slate-800 py-2 text-xs font-bold text-white"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
+                    Camera Zoom
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPauseOpen(false);
+                      setSocialInitialTab('rooms');
+                      setSocialOpen(true);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 hover:bg-slate-800 py-2 text-xs font-bold text-white"
+                  >
+                    <Users className="w-3.5 h-3.5 text-sky-400" />
+                    Friends &amp; Rooms
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPauseOpen(false);
+                      setSocialInitialTab('gifts');
+                      setSocialOpen(true);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-emerald-400/35 bg-slate-900 hover:bg-slate-800 py-2 text-xs font-bold text-emerald-300"
+                  >
+                    <Gift className="w-3.5 h-3.5" />
+                    Gift Money
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -1769,48 +1834,227 @@ export default function App() {
                       setAudioOn(next);
                       engineRef.current?.setAudioEnabled(next);
                     }}
-                    className="flex items-center justify-center gap-1.5 rounded-lg border border-white/25 bg-slate-900 hover:bg-slate-800 px-2 py-2 text-[11px] font-semibold text-white"
+                    className="flex items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 hover:bg-slate-800 py-2 text-xs font-bold text-white"
                   >
                     {audioOn ? <Volume2 className="w-3.5 h-3.5 text-emerald-400" /> : <VolumeX className="w-3.5 h-3.5 text-rose-400" />}
                     {audioOn ? 'Sound On' : 'Muted'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      setSettingsOpen(true);
-                    }}
-                    className="flex items-center justify-center gap-1.5 rounded-lg border border-white/25 bg-slate-900 hover:bg-slate-800 px-2 py-2 text-[11px] font-semibold text-sky-300"
-                  >
-                    <Settings className="w-3.5 h-3.5" />
-                    Controls
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMoreOpen(false);
-                      setShopOpen(true);
-                    }}
-                    className="flex items-center justify-center gap-1.5 rounded-lg border border-white/25 bg-slate-900 hover:bg-slate-800 px-2 py-2 text-[11px] font-semibold text-amber-300"
-                  >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Store
-                  </button>
+                </div>
+
+                {/* RP Places Teleport */}
+                <div className="rounded-xl border border-white/10 bg-slate-900 p-2.5 space-y-1.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wide text-slate-400 flex items-center gap-1">
+                    <MapPin className="w-3 h-3 text-emerald-400" />
+                    RP Stores &amp; Places
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {RP_PLACES.map((pl) => (
+                      <button
+                        key={pl.id}
+                        type="button"
+                        onClick={() => {
+                          setPauseOpen(false);
+                          engineRef.current?.teleportToRpPlace(pl.id);
+                        }}
+                        className="rounded-lg border border-white/15 bg-slate-950 hover:bg-slate-800 px-2 py-1.5 text-[10px] font-bold text-white truncate"
+                      >
+                        Go · {pl.shortLabel}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Chill Lo-Fi Radio */}
+                <div className="rounded-xl border border-violet-400/25 bg-slate-900 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Headphones className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold text-white truncate">
+                          {currentLofiTrack.title}
+                        </div>
+                        <div className="text-[9px] text-slate-400 truncate">
+                          {currentLofiTrack.vibe} · {currentLofiTrack.bpm} BPM
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => stepLofiTrack(-1)}
+                        aria-label="Previous Lo-Fi track"
+                        className="w-7 h-7 rounded-lg border border-white/15 bg-slate-950 hover:bg-slate-800 flex items-center justify-center text-white"
+                      >
+                        <SkipBack className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLofiPlaying((v) => !v)}
+                        aria-label={lofiPlaying ? 'Pause Lo-Fi' : 'Play Lo-Fi'}
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold ${
+                          lofiPlaying
+                            ? 'bg-violet-500 text-white hover:bg-violet-400'
+                            : 'bg-slate-950 border border-white/20 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        {lofiPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stepLofiTrack(1)}
+                        aria-label="Next Lo-Fi track"
+                        className="w-7 h-7 rounded-lg border border-white/15 bg-slate-950 hover:bg-slate-800 flex items-center justify-center text-white"
+                      >
+                        <SkipForward className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 text-[10px] text-slate-300">
+                    <span className="w-9 shrink-0">Vol</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(lofiVolume * 100)}
+                      onChange={(e) => setLofiVolume(Number(e.target.value) / 100)}
+                      className="flex-1 accent-violet-400"
+                    />
+                    <span className="font-mono-num w-8 text-right">{Math.round(lofiVolume * 100)}%</span>
+                  </div>
+                </div>
+
+                {/* Chill Lo-Fi Radio */}
+                <div className="rounded-xl border border-violet-400/25 bg-slate-900 p-2.5 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Headphones className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold text-white truncate">
+                          {currentLofiTrack.title}
+                        </div>
+                        <div className="text-[9px] text-slate-400 truncate">
+                          {currentLofiTrack.vibe} · {currentLofiTrack.bpm} BPM
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => stepLofiTrack(-1)}
+                        aria-label="Previous Lo-Fi track"
+                        className="w-7 h-7 rounded-lg border border-white/15 bg-slate-950 hover:bg-slate-800 flex items-center justify-center text-white"
+                      >
+                        <SkipBack className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLofiPlaying((v) => !v)}
+                        aria-label={lofiPlaying ? 'Pause Lo-Fi' : 'Play Lo-Fi'}
+                        className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold ${
+                          lofiPlaying
+                            ? 'bg-violet-500 text-white hover:bg-violet-400'
+                            : 'bg-slate-950 border border-white/20 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        {lofiPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => stepLofiTrack(1)}
+                        aria-label="Next Lo-Fi track"
+                        className="w-7 h-7 rounded-lg border border-white/15 bg-slate-950 hover:bg-slate-800 flex items-center justify-center text-white"
+                      >
+                        <SkipForward className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 text-[10px] text-slate-300">
+                    <span className="w-9 shrink-0">Vol</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round(lofiVolume * 100)}
+                      onChange={(e) => setLofiVolume(Number(e.target.value) / 100)}
+                      className="flex-1 accent-violet-400"
+                    />
+                    <span className="font-mono-num w-8 text-right">{Math.round(lofiVolume * 100)}%</span>
+                  </div>
+                </div>
+
+                {/* Weather & Time Controls */}
+                <div className="rounded-xl border border-white/10 bg-slate-900 p-2.5 space-y-1.5">
+                  <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wide text-slate-400">
+                    <span>Weather &amp; Time</span>
+                    <button
+                      type="button"
+                      onClick={() => engineRef.current?.setAutoCycle(!hud.autoCycle)}
+                      className={hud.autoCycle ? 'text-emerald-400' : 'text-slate-400'}
+                    >
+                      Auto: {hud.autoCycle ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1">
+                    {weatherOptions.map(({ id, label, Icon }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => engineRef.current?.setWeather(id, true)}
+                        className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10px] font-bold border ${
+                          hud.weather === id
+                            ? 'border-amber-300 bg-amber-500 text-slate-950'
+                            : 'border-white/10 bg-slate-950 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        <Icon className="w-3 h-3" />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-3 gap-1">
+                    {timeOptions.map(({ id, label, Icon }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => engineRef.current?.setTimeOfDay(id, true)}
+                        className={`flex items-center justify-center gap-1 py-1.5 rounded-lg text-[10px] font-bold border ${
+                          hud.timeOfDay === id
+                            ? 'border-sky-300 bg-sky-500 text-slate-950'
+                            : 'border-white/10 bg-slate-950 text-slate-200 hover:bg-slate-800'
+                        }`}
+                      >
+                        <Icon className="w-3 h-3" />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-1">
                   <button
                     type="button"
                     onClick={handleReturnToMenu}
-                    className="flex items-center justify-center gap-1.5 col-span-2 rounded-lg border border-rose-400/45 bg-rose-500/15 hover:bg-rose-500/25 px-2 py-2 text-[11px] font-bold text-rose-200"
+                    className="flex items-center gap-1.5 rounded-xl border border-rose-400/45 bg-rose-500/15 hover:bg-rose-500/25 px-4 py-2 text-xs font-bold text-rose-200"
                   >
                     <Home className="w-3.5 h-3.5" />
                     Main Menu
                   </button>
-                  <div className="flex items-center justify-center col-span-2">
-                    <PWAInstallButton />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPauseOpen(false);
+                      setShopOpen(true);
+                    }}
+                    className="flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-slate-900 hover:bg-slate-800 px-3 py-2 text-xs font-semibold text-amber-300"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Store
+                  </button>
+                  <PWAInstallButton compact />
                 </div>
-              )}
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Weather & Day/Night Popover (Top-Right below controls) */}
           {weatherPanelOpen && (
@@ -1886,6 +2130,200 @@ export default function App() {
               >
                 {hud.autoCycle ? 'Auto Cycle: ON' : 'Auto Cycle: OFF (Manual)'}
               </button>
+            </div>
+          )}
+
+          {/* Lo-Fi Chillhop Radio Popover (Top-Right below controls) */}
+          {lofiOpen && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="pointer-events-auto self-end mt-1.5 w-64 sm:w-72 rounded-xl border border-violet-400/45 bg-slate-950/95 p-3 shadow-2xl space-y-2.5"
+            >
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <div className="flex items-center gap-1.5 text-violet-300">
+                  <Headphones className="w-3.5 h-3.5" />
+                  <span>Lo-Fi Chill Radio</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLofiOpen(false)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  Done
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900 px-2.5 py-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">{currentLofiTrack.title}</div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {currentLofiTrack.vibe} · {currentLofiTrack.bpm} BPM
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => stepLofiTrack(-1)}
+                    aria-label="Previous song"
+                    className="w-7 h-7 rounded-lg border border-white/15 bg-slate-950 hover:bg-slate-800 flex items-center justify-center text-white"
+                  >
+                    <SkipBack className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLofiPlaying((v) => !v)}
+                    aria-label={lofiPlaying ? 'Pause music' : 'Play music'}
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                      lofiPlaying
+                        ? 'bg-violet-500 text-white hover:bg-violet-400'
+                        : 'border border-white/20 bg-slate-950 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    {lofiPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stepLofiTrack(1)}
+                    aria-label="Next song"
+                    className="w-7 h-7 rounded-lg border border-white/15 bg-slate-950 hover:bg-slate-800 flex items-center justify-center text-white"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 text-[10px] text-slate-300">
+                <span>Volume</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(lofiVolume * 100)}
+                  onChange={(e) => setLofiVolume(Number(e.target.value) / 100)}
+                  className="flex-1 accent-violet-400"
+                />
+                <span className="font-mono-num w-8 text-right">{Math.round(lofiVolume * 100)}%</span>
+              </div>
+
+              <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                {LOFI_TRACKS.map((track, idx) => (
+                  <button
+                    key={track.id}
+                    type="button"
+                    onClick={() => {
+                      setLofiTrackIdx(idx);
+                      setLofiPlaying(true);
+                    }}
+                    className={`w-full flex items-center justify-between rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                      idx === lofiTrackIdx
+                        ? 'border-violet-400 bg-violet-500/20 text-white'
+                        : 'border-white/10 bg-slate-900/80 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="text-[11px] font-semibold truncate">{track.title}</span>
+                    <span className="text-[9px] text-slate-400 font-mono-num shrink-0 ml-2">
+                      {track.bpm} BPM
+                    </span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Lo-Fi Chillhop Radio Popover (Top-Right below controls) */}
+          {lofiOpen && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="pointer-events-auto self-end mt-1.5 w-64 sm:w-72 rounded-xl border border-violet-400/45 bg-slate-950/95 p-3 shadow-2xl space-y-2.5"
+            >
+              <div className="flex items-center justify-between text-xs font-semibold">
+                <div className="flex items-center gap-1.5 text-violet-300">
+                  <Headphones className="w-3.5 h-3.5" />
+                  <span>Lo-Fi Chill Radio</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLofiOpen(false)}
+                  className="text-slate-400 hover:text-white"
+                >
+                  Done
+                </button>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-white/10 bg-slate-900 px-2.5 py-2">
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white truncate">{currentLofiTrack.title}</div>
+                  <div className="text-[10px] text-slate-400 truncate">
+                    {currentLofiTrack.vibe} · {currentLofiTrack.bpm} BPM
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => stepLofiTrack(-1)}
+                    aria-label="Previous song"
+                    className="w-7 h-7 rounded-lg border border-white/15 bg-slate-950 hover:bg-slate-800 flex items-center justify-center text-white"
+                  >
+                    <SkipBack className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLofiPlaying((v) => !v)}
+                    aria-label={lofiPlaying ? 'Pause music' : 'Play music'}
+                    className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                      lofiPlaying
+                        ? 'bg-violet-500 text-white hover:bg-violet-400'
+                        : 'border border-white/20 bg-slate-950 text-slate-200 hover:bg-slate-800'
+                    }`}
+                  >
+                    {lofiPlaying ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => stepLofiTrack(1)}
+                    aria-label="Next song"
+                    className="w-7 h-7 rounded-lg border border-white/15 bg-slate-950 hover:bg-slate-800 flex items-center justify-center text-white"
+                  >
+                    <SkipForward className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 text-[10px] text-slate-300">
+                <span>Volume</span>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(lofiVolume * 100)}
+                  onChange={(e) => setLofiVolume(Number(e.target.value) / 100)}
+                  className="flex-1 accent-violet-400"
+                />
+                <span className="font-mono-num w-8 text-right">{Math.round(lofiVolume * 100)}%</span>
+              </div>
+
+              <div className="space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                {LOFI_TRACKS.map((track, idx) => (
+                  <button
+                    key={track.id}
+                    type="button"
+                    onClick={() => {
+                      setLofiTrackIdx(idx);
+                      setLofiPlaying(true);
+                    }}
+                    className={`w-full flex items-center justify-between rounded-lg border px-2 py-1.5 text-left transition-colors ${
+                      idx === lofiTrackIdx
+                        ? 'border-violet-400 bg-violet-500/20 text-white'
+                        : 'border-white/10 bg-slate-900/80 text-slate-300 hover:bg-slate-800'
+                    }`}
+                  >
+                    <span className="text-[11px] font-semibold truncate">{track.title}</span>
+                    <span className="text-[9px] text-slate-400 font-mono-num shrink-0 ml-2">
+                      {track.bpm} BPM
+                    </span>
+                  </button>
+                ))}
+              </div>
             </div>
           )}
 
@@ -2026,7 +2464,7 @@ export default function App() {
               )}
             </div>
 
-            {/* Bottom-Center: Contextual RP Place Prompt + Compact Speedometer */}
+            {/* Bottom-Center: Contextual RP Place Prompt (speedometer is at top-center) */}
             <div className="flex flex-col items-center gap-1.5">
               {hud.nearRpPlace && !rpPlaceOpen && (
                 <button
@@ -2040,34 +2478,6 @@ export default function App() {
                     ? `Shop ${RP_PLACE_MAP[hud.nearRpPlace].shortLabel}`
                     : `Buy at ${RP_PLACE_MAP[hud.nearRpPlace].shortLabel} Counter`}
                 </button>
-              )}
-
-              {hud.inCar && (
-                <div className="flex flex-col items-center rounded-xl border border-white/30 bg-slate-950/92 px-2.5 sm:px-3.5 py-1.5 shadow-2xl min-w-[116px] sm:min-w-[152px]">
-                  <div className="flex items-baseline gap-1.5 sm:gap-2">
-                    <span className="font-mono-num text-2xl sm:text-3xl font-bold leading-none text-white">
-                      {hud.speedKmh}
-                    </span>
-                    <span className="text-[9px] sm:text-[10px] font-semibold text-slate-300">km/h</span>
-                    <span className="text-slate-500">·</span>
-                    <span className="font-display text-base sm:text-lg font-bold text-amber-400 leading-none">
-                      {hud.gearDisplay}
-                    </span>
-                  </div>
-                  <div className="mt-1 h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
-                    <div
-                      className="h-full transition-all duration-75"
-                      style={{
-                        width: `${Math.round(rpmRatio * 100)}%`,
-                        backgroundColor: rpmColor,
-                      }}
-                    />
-                  </div>
-                  <div className="mt-0.5 flex w-full items-center justify-between gap-2 text-[9px] sm:text-[10px] text-slate-300 whitespace-nowrap">
-                    <span>{activeSpec.name}</span>
-                    <span className="font-mono-num">{hud.rpm}</span>
-                  </div>
-                </div>
               )}
             </div>
 

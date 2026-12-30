@@ -282,35 +282,43 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   }
   const carbonMap = configureTex(cbC, true, aniso, 10, 10);
 
-  // 8. Realistic Glass Curtain Tower Facade
+  // 8. Realistic Glass Curtain Tower Facade (vivid sky reflections + crisp aluminum mullions)
   const [bgC, bgCtx] = makeCanvas(512, 512);
-  bgCtx.fillStyle = '#203244';
+  bgCtx.fillStyle = '#1b2b3d';
   bgCtx.fillRect(0, 0, 512, 512);
   for (let row = 0; row < 10; row++) {
     const y = row * 51 + 5;
     for (let col = 0; col < 8; col++) {
       const x = col * 64 + 4;
-      const lit = Math.random() < 0.16;
-      const skyTint = 128 + Math.floor(Math.random() * 48);
+      const lit = Math.random() < 0.14;
+      const skyTint = 148 + Math.floor(Math.random() * 52);
       const grad = bgCtx.createLinearGradient(x, y, x, y + 42);
       if (lit) {
-        grad.addColorStop(0, '#c6dae8');
-        grad.addColorStop(0.55, '#a8c2d6');
-        grad.addColorStop(1, '#e8cfa0');
+        grad.addColorStop(0, '#d8ecff');
+        grad.addColorStop(0.55, '#b6d5f2');
+        grad.addColorStop(1, '#f4dca6');
       } else {
-        grad.addColorStop(0, `rgb(${Math.floor(skyTint * 0.62)}, ${Math.floor(skyTint * 0.85)}, ${Math.min(255, skyTint + 42)})`);
-        grad.addColorStop(1, `rgb(${Math.floor(skyTint * 0.25)}, ${Math.floor(skyTint * 0.42)}, ${Math.floor(skyTint * 0.6)})`);
+        grad.addColorStop(0, `rgb(${Math.floor(skyTint * 0.56)}, ${Math.floor(skyTint * 0.84)}, ${Math.min(255, skyTint + 48)})`);
+        grad.addColorStop(0.55, `rgb(${Math.floor(skyTint * 0.34)}, ${Math.floor(skyTint * 0.56)}, ${Math.min(255, skyTint + 18)})`);
+        grad.addColorStop(1, `rgb(${Math.floor(skyTint * 0.19)}, ${Math.floor(skyTint * 0.34)}, ${Math.floor(skyTint * 0.56)})`);
       }
       bgCtx.fillStyle = grad;
-      bgCtx.fillRect(x, y, 56, 40);
-      // subtle interior blind
-      if (Math.random() < 0.4) {
-        bgCtx.fillStyle = 'rgba(255,255,255,0.14)';
-        bgCtx.fillRect(x, y, 56, 10 + Math.random() * 14);
+      bgCtx.fillRect(x, y, 56, 41);
+      // subtle sunlit diagonal reflection streak
+      if (Math.random() < 0.36) {
+        bgCtx.fillStyle = 'rgba(255,255,255,0.18)';
+        bgCtx.fillRect(x, y, 56, 9 + Math.random() * 12);
+      }
+      // interior curtain hint
+      if (Math.random() < 0.25) {
+        bgCtx.fillStyle = 'rgba(15,23,42,0.28)';
+        bgCtx.fillRect(x, y + 28, 56, 13);
       }
     }
-    bgCtx.fillStyle = '#3b4c5e';
+    bgCtx.fillStyle = '#475a6e';
     bgCtx.fillRect(0, row * 51, 512, 6);
+    bgCtx.fillStyle = 'rgba(226, 232, 240, 0.25)';
+    bgCtx.fillRect(0, row * 51, 512, 1.5);
   }
   const buildingGlassMap = configureTex(bgC, true, aniso, 1, 2);
 
@@ -384,32 +392,32 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
   // 12. High-Contrast Automotive-Reflection Sky Dome (razor-sharp overcast softbox + pine horizon + wet road bounce)
   const [skyC, skyCtx] = makeCanvas(1024, 512);
   const sg = skyCtx.createLinearGradient(0, 0, 0, 512);
-  sg.addColorStop(0.0, '#7c8b99');    // deep cool silver zenith
-  sg.addColorStop(0.16, '#b8c5d1');   // luminous overcast upper sky
-  sg.addColorStop(0.32, '#e8eff5');   // bright softbox cloud canopy
-  sg.addColorStop(0.435, '#ffffff');  // pure radiant highlight strip (liquid-chrome clearcoat wrap!)
-  sg.addColorStop(0.495, '#f2f6fa');  // bright misty horizon core
-  sg.addColorStop(0.525, '#465252');  // dark pine/ridge contrast band (carves curves across flanks!)
-  sg.addColorStop(0.565, '#1d2326');  // deep dark wet road/forest band
-  sg.addColorStop(0.68, '#14181b');   // rich ground shadow reflection
-  sg.addColorStop(1.0, '#0a0c0e');
+  sg.addColorStop(0.0, '#144c9e');    // crisp deep azure zenith
+  sg.addColorStop(0.22, '#2d75cf');   // clear daylight blue sky
+  sg.addColorStop(0.39, '#7ab8f2');   // airy sunlit upper horizon
+  sg.addColorStop(0.47, '#d8ecff');   // luminous horizon haze glow
+  sg.addColorStop(0.498, '#f6fbff');  // radiant horizon specular wrap for car clearcoat!
+  sg.addColorStop(0.525, '#3b4c5e');  // distant urban skyline band for liquid car reflections
+  sg.addColorStop(0.57, '#222b36');   // asphalt / shadow ground band
+  sg.addColorStop(0.7, '#181d24');    // rich lower reflection
+  sg.addColorStop(1.0, '#0e1116');
   skyCtx.fillStyle = sg;
   skyCtx.fillRect(0, 0, 1024, 512);
 
-  // Two bright elongated overcast sky breaks acting like giant studio softboxes over curved fenders
+  // Radiant golden-white sun disc + soft atmospheric halo
   for (const [sx, sy, rw, rh, alpha] of [
-    [680, 178, 300, 95, 1.0],
-    [220, 152, 230, 68, 0.82],
-    [510, 96, 360, 54, 0.72],
+    [680, 150, 260, 120, 1.0],
+    [680, 150, 72, 72, 1.0],
+    [250, 165, 210, 62, 0.45],
   ] as const) {
     skyCtx.save();
     skyCtx.translate(sx, sy);
     skyCtx.scale(1, rh / rw);
-    const sunGrad = skyCtx.createRadialGradient(0, 0, rw * 0.08, 0, 0, rw);
-    sunGrad.addColorStop(0.0, `rgba(255, 255, 255, ${alpha})`);
-    sunGrad.addColorStop(0.32, `rgba(244, 249, 254, ${alpha * 0.68})`);
-    sunGrad.addColorStop(0.7, `rgba(205, 218, 230, ${alpha * 0.18})`);
-    sunGrad.addColorStop(1.0, 'rgba(205, 218, 230, 0)');
+    const sunGrad = skyCtx.createRadialGradient(0, 0, rw * 0.05, 0, 0, rw);
+    sunGrad.addColorStop(0.0, `rgba(255, 253, 245, ${alpha})`);
+    sunGrad.addColorStop(0.28, `rgba(255, 245, 218, ${alpha * 0.72})`);
+    sunGrad.addColorStop(0.68, `rgba(190, 224, 255, ${alpha * 0.2})`);
+    sunGrad.addColorStop(1.0, 'rgba(190, 224, 255, 0)');
     skyCtx.fillStyle = sunGrad;
     skyCtx.beginPath();
     skyCtx.arc(0, 0, rw, 0, Math.PI * 2);
@@ -417,29 +425,25 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     skyCtx.restore();
   }
 
-  // Crisp subtle conifer silhouette band right along the reflection equator
-  // so liquid-gloss crimson/silver fenders reflect authentic trees and mountain cliffs!
-  skyCtx.fillStyle = 'rgba(22, 30, 28, 0.78)';
-  for (let x = 0; x < 1024; x += 8) {
-    const h = 10 + Math.abs(Math.sin(x * 0.039)) * 24 + (x % 3 === 0 ? 15 : 0) + Math.random() * 14;
-    skyCtx.beginPath();
-    skyCtx.moveTo(x - 6, 272);
-    skyCtx.lineTo(x, 272 - h);
-    skyCtx.lineTo(x + 6, 272);
-    skyCtx.closePath();
-    skyCtx.fill();
+  // Subtle distant city skyline silhouette band right on the reflection equator
+  // so metallic supercar paint reflects authentic tall skyscrapers & blue sky!
+  skyCtx.fillStyle = 'rgba(26, 40, 56, 0.72)';
+  for (let x = 0; x < 1024; x += 14) {
+    const h = 8 + Math.floor(Math.abs(Math.sin(x * 0.051)) * 28) + ((x * 7) % 18);
+    const w = 8 + ((x * 3) % 7);
+    skyCtx.fillRect(x, 270 - h, w, h + 4);
   }
 
-  // Layered misty overcast stratus cloud wisps with subtle darker cloud bellies for reflection depth
-  for (let i = 0; i < 72; i++) {
+  // Soft sunlit cumulus clouds drifting across the blue sky
+  for (let i = 0; i < 64; i++) {
     const cx = Math.random() * 1024;
-    const cy = 50 + Math.random() * 175;
-    const cw = 90 + Math.random() * 220;
-    const ch = 11 + Math.random() * 30;
-    const bright = Math.random() > 0.38;
+    const cy = 62 + Math.random() * 155;
+    const cw = 55 + Math.random() * 165;
+    const ch = 12 + Math.random() * 28;
+    const bright = Math.random() > 0.22;
     const cg = skyCtx.createRadialGradient(cx, cy, 4, cx, cy, cw);
-    cg.addColorStop(0, bright ? 'rgba(255, 255, 255, 0.65)' : 'rgba(66, 80, 94, 0.38)');
-    cg.addColorStop(1, 'rgba(210, 220, 228, 0)');
+    cg.addColorStop(0, bright ? 'rgba(255, 255, 255, 0.72)' : 'rgba(148, 178, 212, 0.32)');
+    cg.addColorStop(1, 'rgba(218, 236, 255, 0)');
     skyCtx.save();
     skyCtx.translate(cx, cy);
     skyCtx.scale(1, ch / cw);
@@ -449,7 +453,7 @@ export function createProceduralTextures(maxAnisotropy: number): ProceduralTextu
     skyCtx.fill();
     skyCtx.restore();
   }
-  const skyDomeMap = configureTex(skyC, true, 2);
+  const skyDomeMap = configureTex(skyC, true, 4);
   skyDomeMap.mapping = THREE.EquirectangularReflectionMapping;
   skyDomeMap.wrapS = THREE.RepeatWrapping;
   skyDomeMap.wrapT = THREE.ClampToEdgeWrapping;
