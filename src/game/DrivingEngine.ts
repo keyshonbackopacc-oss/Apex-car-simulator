@@ -334,7 +334,7 @@ export class DrivingEngine {
     const sun = new THREE.DirectionalLight(0xf6f9fc, 2.35);
     sun.position.set(82, 54, 48);
     sun.castShadow = !this.isSoftwareGl;
-    const shadowSize = this.isMobile ? 1024 : 1536;
+    const shadowSize = this.isMobile ? 512 : 1024;
     sun.shadow.mapSize.set(shadowSize, shadowSize);
     sun.shadow.camera.near = 10;
     sun.shadow.camera.far = this.isMobile ? 200 : 280;
@@ -646,8 +646,23 @@ export class DrivingEngine {
   public startGame(): void {
     this.started = true;
     this.audio.unlock();
+    this.audio.setEnabled(this.audioEnabled);
     this.audio.setProfile(CAR_SPECS[this.activeCarId].audioProfile);
     this.emitHud();
+  }
+
+  public returnToMenu(): void {
+    this.started = false;
+    this.inputs.throttle = 0;
+    this.inputs.brake = 0;
+    this.inputs.steer = 0;
+    this.inputs.steerFromWheel = false;
+    this.inputs.walkX = 0;
+    this.inputs.walkY = 0;
+    this.inputs.sprint = false;
+    this.keys.clear();
+    this.audio.setEnabled(false);
+    this.setGameMode('free');
   }
 
   public setTransmission(mode: TransmissionMode): void {
@@ -1944,7 +1959,11 @@ export class DrivingEngine {
 
     let nearRpPlace: RpPlaceId | null = null;
     for (const pl of RP_PLACES) {
-      if (Math.hypot(px - pl.entryX, pz - pl.entryZ) <= pl.entryRadius) {
+      const atPad = Math.hypot(px - pl.entryX, pz - pl.entryZ) <= pl.entryRadius;
+      const insideStore =
+        Math.abs(px - pl.x) <= pl.width / 2 + 1.0 &&
+        Math.abs(pz - pl.z) <= pl.depth / 2 + 1.0;
+      if (atPad || insideStore) {
         nearRpPlace = pl.id;
         break;
       }
@@ -2286,7 +2305,7 @@ export class DrivingEngine {
     this.renderer.render(this.scene, this.camera);
 
     this.hudEmitAccum += dt;
-    const hudInterval = this.isMobile ? 0.1 : 0.066;
+    const hudInterval = this.isMobile ? 0.12 : 0.066;
     if (this.hudEmitAccum >= hudInterval) {
       this.hudEmitAccum = 0;
       this.emitHud();

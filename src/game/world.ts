@@ -455,10 +455,14 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     garageGroup.add(led);
   }
 
-  // Bright showroom lighting so parked TrizenR gleams visibly from outside!
-  const showroomLight = new THREE.PointLight(0xfff4e0, 110, 42, 1.25);
-  showroomLight.position.set(0, gH - 0.8, 1);
-  garageGroup.add(showroomLight);
+  // Bright baked-style interior floor sheen (zero PointLight cost for smooth mobile FPS!)
+  const garageGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(gW - 2, gD - 2),
+    new THREE.MeshBasicMaterial({ color: 0xfff4e0, transparent: true, opacity: 0.08, depthWrite: false }),
+  );
+  garageGlow.rotation.x = -Math.PI / 2;
+  garageGlow.position.set(0, 0.145, 0);
+  garageGroup.add(garageGlow);
 
   const signMesh = new THREE.Mesh(
     new THREE.PlaneGeometry(14.5, 2.7),
@@ -559,7 +563,7 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     scene.add(disc);
   };
 
-  // --- (A) APEX FRESH MARKET (Supermarket) at (-26, 25), facing north toward boulevard z=0 ---
+  // --- (A) APEX FRESH MARKET (Walk-In Supermarket) at (-26, 25), facing north toward boulevard z=0 ---
   {
     const mk = RP_PLACE_MAP.supermarket;
     const g = new THREE.Group();
@@ -578,23 +582,57 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
       g.add(stripe);
     }
 
-    // Main market building (clean modern stone + emerald canopy + glass storefront)
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xe5e9ec, roughness: 0.72, metalness: 0.05 });
+    const innerFloorMat = new THREE.MeshStandardMaterial({ color: 0xdbe4ea, roughness: 0.42, metalness: 0.08 });
     const emMat = new THREE.MeshStandardMaterial({ color: 0x059669, roughness: 0.4, metalness: 0.25 });
-    const storeGlass = new THREE.MeshStandardMaterial({ color: 0xaedbc9, roughness: 0.14, metalness: 0.4, transparent: true, opacity: 0.6 });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(mk.width, 6.2, mk.depth), wallMat);
-    body.position.set(0, 3.1, 0);
-    body.castShadow = true;
-    body.receiveShadow = true;
-    g.add(body);
+    const storeGlass = new THREE.MeshStandardMaterial({ color: 0xaedbc9, roughness: 0.14, metalness: 0.35, transparent: true, opacity: 0.45, depthWrite: false });
+    const mH = 5.8;
+    const doorW = 6.0;
+    const wingW = (mk.width - doorW) / 2;
 
-    const storefront = new THREE.Mesh(new THREE.BoxGeometry(mk.width - 2.6, 3.8, 0.2), storeGlass);
-    storefront.position.set(0, 1.9, -mk.depth / 2 - 0.08);
-    g.add(storefront);
+    // Bright interior tile floor
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(mk.width - 0.3, 0.08, mk.depth - 0.3), innerFloorMat);
+    floor.position.set(0, 0.04, 0);
+    floor.receiveShadow = true;
+    g.add(floor);
 
-    const awning = new THREE.Mesh(new THREE.BoxGeometry(mk.width + 0.8, 0.45, 2.8), emMat);
-    awning.position.set(0, 4.35, -mk.depth / 2 - 1.2);
-    awning.castShadow = true;
+    // Open-front hollow shell: Back wall, Left/Right walls, Roof, and Left/Right glass wings (center door OPEN!)
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(mk.width, mH, 0.5), wallMat);
+    backWall.position.set(0, mH / 2, mk.depth / 2 - 0.25);
+    backWall.receiveShadow = true;
+    g.add(backWall);
+
+    for (const s of [-1, 1]) {
+      const sideWall = new THREE.Mesh(new THREE.BoxGeometry(0.5, mH, mk.depth), wallMat);
+      sideWall.position.set(s * (mk.width / 2 - 0.25), mH / 2, 0);
+      g.add(sideWall);
+
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(wingW, 4.1, 0.22), storeGlass);
+      wing.position.set(s * (doorW / 2 + wingW / 2), 2.05, -mk.depth / 2 + 0.15);
+      g.add(wing);
+
+      const wingBase = new THREE.Mesh(new THREE.BoxGeometry(wingW, 0.65, 0.45), wallMat);
+      wingBase.position.set(s * (doorW / 2 + wingW / 2), 0.325, -mk.depth / 2 + 0.2);
+      g.add(wingBase);
+    }
+
+    // Header above open doorway + Roof + glowing interior ceiling strips
+    const lintel = new THREE.Mesh(new THREE.BoxGeometry(doorW + 0.6, 1.5, 0.45), wallMat);
+    lintel.position.set(0, mH - 0.75, -mk.depth / 2 + 0.2);
+    g.add(lintel);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(mk.width + 0.6, 0.45, mk.depth + 0.8), wallMat);
+    roof.position.set(0, mH + 0.15, -0.2);
+    roof.castShadow = true;
+    g.add(roof);
+    const ceilingStripMat = new THREE.MeshBasicMaterial({ color: 0xecfdf5 });
+    for (const cz of [-2.2, 1.8]) {
+      const cStrip = new THREE.Mesh(new THREE.BoxGeometry(mk.width - 4, 0.08, 0.4), ceilingStripMat);
+      cStrip.position.set(0, mH - 0.15, cz);
+      g.add(cStrip);
+    }
+
+    const awning = new THREE.Mesh(new THREE.BoxGeometry(mk.width + 0.8, 0.42, 2.4), emMat);
+    awning.position.set(0, 4.35, -mk.depth / 2 - 1.1);
     g.add(awning);
 
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(13.5, 2.5), new THREE.MeshBasicMaterial({ map: textures.supermarketSignMap }));
@@ -602,10 +640,29 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     sign.rotation.y = Math.PI;
     g.add(sign);
 
-    // Subtle interior warm grocery light
-    const marketLight = new THREE.PointLight(0xd1fae5, 55, 26, 1.4);
-    marketLight.position.set(0, 4.8, -mk.depth / 2 - 2.5);
-    g.add(marketLight);
+    // Interior Stocked Grocery Shelves (2 side aisles + colorful product blocks)
+    const shelfFrameMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.65 });
+    const stockColors = [0x22c55e, 0xf59e0b, 0x38bdf8, 0xef4444];
+    for (let sIdx = 0; sIdx < 2; sIdx++) {
+      const sx = sIdx === 0 ? -7.2 : 7.2;
+      const shelf = new THREE.Mesh(new THREE.BoxGeometry(4.6, 2.1, 1.0), shelfFrameMat);
+      shelf.position.set(sx, 1.05, 1.2);
+      g.add(shelf);
+      const goods = new THREE.Mesh(
+        new THREE.BoxGeometry(4.2, 1.4, 1.12),
+        new THREE.MeshBasicMaterial({ color: stockColors[sIdx * 2] }),
+      );
+      goods.position.set(sx, 1.2, 1.2);
+      g.add(goods);
+    }
+
+    // Interior Checkout Counter straight ahead when you walk in!
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(5.6, 1.05, 1.25), emMat);
+    counter.position.set(0, 0.525, 3.2);
+    g.add(counter);
+    const registerTop = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.55, 0.6), new THREE.MeshBasicMaterial({ color: 0x0f172a }));
+    registerTop.position.set(0, 1.32, 3.2);
+    g.add(registerTop);
 
     // Shopping cart corral beside storefront
     const corral = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.9, 1.6), new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.8, roughness: 0.35, wireframe: true }));
@@ -613,91 +670,124 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     g.add(corral);
 
     scene.add(g);
-    addRpEntryPad(mk.entryX, mk.entryZ, 0x10b981, 3.3);
-    colliders.push({
-      id: 'rp_supermarket',
-      minX: mk.x - mk.width / 2,
-      maxX: mk.x + mk.width / 2,
-      minZ: mk.z - mk.depth / 2,
-      maxZ: mk.z + mk.depth / 2,
-      height: 6.5,
-      tag: 'building',
-    });
+    addRpEntryPad(mk.entryX, mk.entryZ, 0x10b981, 3.0);
+    // Interior checkout purchase pad!
+    addRpEntryPad(mk.x, mk.z + 1.0, 0x34d399, 1.9);
+
+    // Wall-only colliders (center front doorway stays COMPLETELY OPEN for walking in!)
+    colliders.push(
+      { id: 'rp_mk_back', minX: mk.x - mk.width / 2, maxX: mk.x + mk.width / 2, minZ: mk.z + mk.depth / 2 - 0.6, maxZ: mk.z + mk.depth / 2 + 0.4, height: mH, tag: 'building' },
+      { id: 'rp_mk_left', minX: mk.x - mk.width / 2 - 0.4, maxX: mk.x - mk.width / 2 + 0.5, minZ: mk.z - mk.depth / 2, maxZ: mk.z + mk.depth / 2, height: mH, tag: 'building' },
+      { id: 'rp_mk_right', minX: mk.x + mk.width / 2 - 0.5, maxX: mk.x + mk.width / 2 + 0.4, minZ: mk.z - mk.depth / 2, maxZ: mk.z + mk.depth / 2, height: mH, tag: 'building' },
+      { id: 'rp_mk_fl', minX: mk.x - mk.width / 2, maxX: mk.x - doorW / 2, minZ: mk.z - mk.depth / 2 - 0.3, maxZ: mk.z - mk.depth / 2 + 0.5, height: 4.5, tag: 'building' },
+      { id: 'rp_mk_fr', minX: mk.x + doorW / 2, maxX: mk.x + mk.width / 2, minZ: mk.z - mk.depth / 2 - 0.3, maxZ: mk.z - mk.depth / 2 + 0.5, height: 4.5, tag: 'building' },
+      { id: 'rp_mk_counter', minX: mk.x - 2.8, maxX: mk.x + 2.8, minZ: mk.z + 2.55, maxZ: mk.z + 3.85, height: 1.2, tag: 'building' },
+    );
   }
 
-  // --- (B) APEX MOTORS DEALERSHIP at (56, -24), facing south toward boulevard z=0 ---
+  // --- (B) APEX MOTORS DEALERSHIP (Walk-In Showroom) at (56, -24), facing south toward boulevard z=0 ---
   {
     const dl = RP_PLACE_MAP.dealership;
     const g = new THREE.Group();
     g.position.set(dl.x, 0, dl.z);
 
-    // Dark luxury slate showroom forecourt
     const apron = new THREE.Mesh(new THREE.BoxGeometry(34, 0.055, 22), new THREE.MeshStandardMaterial({ color: 0x262d36, roughness: 0.5, metalness: 0.25 }));
     apron.position.set(0, 0.028, 4.5);
     apron.receiveShadow = true;
     g.add(apron);
 
-    // Sleek dark architectural glass pavilion
     const darkFrame = new THREE.MeshStandardMaterial({ color: 0x0f141c, roughness: 0.36, metalness: 0.72 });
-    const glassMatD = new THREE.MeshStandardMaterial({ color: 0x9ec5e6, roughness: 0.08, metalness: 0.45, transparent: true, opacity: 0.46, depthWrite: false });
+    const innerTile = new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.3, metalness: 0.35 });
+    const glassMatD = new THREE.MeshStandardMaterial({ color: 0x9ec5e6, roughness: 0.08, metalness: 0.4, transparent: true, opacity: 0.36, depthWrite: false });
     const goldBand = new THREE.MeshBasicMaterial({ color: 0xf59e0b });
+    const doorW = 6.6;
+    const wingW = (dl.width - doorW) / 2;
 
-    const backWall = new THREE.Mesh(new THREE.BoxGeometry(dl.width, 7.2, 0.8), darkFrame);
-    backWall.position.set(0, 3.6, -dl.depth / 2 + 0.4);
-    backWall.castShadow = true;
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(dl.width - 0.3, 0.09, dl.depth - 0.3), innerTile);
+    floor.position.set(0, 0.045, 0);
+    floor.receiveShadow = true;
+    g.add(floor);
+
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(dl.width, 7.2, 0.7), darkFrame);
+    backWall.position.set(0, 3.6, -dl.depth / 2 + 0.35);
     g.add(backWall);
 
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(dl.width + 1.8, 0.72, dl.depth + 2.8), darkFrame);
-    roof.position.set(0, 7.3, 0.9);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(dl.width + 1.8, 0.65, dl.depth + 2.8), darkFrame);
+    roof.position.set(0, 7.2, 0.9);
     roof.castShadow = true;
     g.add(roof);
 
     const accentStrip = new THREE.Mesh(new THREE.BoxGeometry(dl.width + 1.8, 0.16, 0.18), goldBand);
-    accentStrip.position.set(0, 6.85, dl.depth / 2 + 2.35);
+    accentStrip.position.set(0, 6.8, dl.depth / 2 + 2.35);
     g.add(accentStrip);
 
-    const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(dl.width - 1.2, 6.5, 0.25), glassMatD);
-    frontGlass.position.set(0, 3.25, dl.depth / 2 - 0.2);
-    g.add(frontGlass);
-
+    // Open center entrance with flanking glass wings
     for (const sx of [-1, 1]) {
-      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(0.25, 6.5, dl.depth), glassMatD);
+      const frontWing = new THREE.Mesh(new THREE.BoxGeometry(wingW, 6.5, 0.24), glassMatD);
+      frontWing.position.set(sx * (doorW / 2 + wingW / 2), 3.25, dl.depth / 2 - 0.2);
+      g.add(frontWing);
+
+      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(0.24, 6.5, dl.depth), glassMatD);
       sideGlass.position.set(sx * (dl.width / 2 - 0.2), 3.25, 0);
       g.add(sideGlass);
+
+      // Indoor display pedestal with gold ring
+      const pod = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.8, 0.22, 22), darkFrame);
+      pod.position.set(sx * 8.2, 0.16, -0.5);
+      g.add(pod);
+      const podRing = new THREE.Mesh(new THREE.RingGeometry(2.62, 2.82, 24), goldBand);
+      podRing.rotation.x = -Math.PI / 2;
+      podRing.position.set(sx * 8.2, 0.28, -0.5);
+      g.add(podRing);
     }
 
-    // Outdoor raised showcase turntable plinth in front of dealership glass
-    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.45, 0.26, 28), new THREE.MeshStandardMaterial({ color: 0x1e2530, roughness: 0.28, metalness: 0.65 }));
+    // Glowing ceiling LED bars
+    const ledD = new THREE.MeshBasicMaterial({ color: 0xfff3d4 });
+    for (const lx of [-8, 0, 8]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.35, 0.08, dl.depth - 2.4), ledD);
+      bar.position.set(lx, 6.82, 0);
+      g.add(bar);
+    }
+
+    // Indoor Sales Desk
+    const desk = new THREE.Mesh(new THREE.BoxGeometry(5.2, 1.08, 1.35), darkFrame);
+    desk.position.set(0, 0.54, -3.4);
+    g.add(desk);
+    const deskTrim = new THREE.Mesh(new THREE.BoxGeometry(5.26, 0.1, 0.12), goldBand);
+    deskTrim.position.set(0, 0.92, -2.7);
+    g.add(deskTrim);
+
+    // Outdoor raised showcase turntable plinth
+    const plinth = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.45, 0.26, 24), innerTile);
     plinth.position.set(-7.5, 0.13, dl.depth / 2 + 4.4);
     plinth.receiveShadow = true;
     g.add(plinth);
-    const plinthRing = new THREE.Mesh(new THREE.RingGeometry(3.25, 3.45, 32), goldBand);
+    const plinthRing = new THREE.Mesh(new THREE.RingGeometry(3.25, 3.45, 24), goldBand);
     plinthRing.rotation.x = -Math.PI / 2;
     plinthRing.position.set(-7.5, 0.08, dl.depth / 2 + 4.4);
     g.add(plinthRing);
 
     const sign = new THREE.Mesh(new THREE.PlaneGeometry(15.2, 2.8), new THREE.MeshBasicMaterial({ map: textures.dealershipSignMap }));
-    sign.position.set(0, 8.2, dl.depth / 2 + 2.35);
+    sign.position.set(0, 8.15, dl.depth / 2 + 2.35);
     g.add(sign);
 
-    const dealerLight = new THREE.PointLight(0xfff1d6, 95, 34, 1.3);
-    dealerLight.position.set(0, 6.2, 2);
-    g.add(dealerLight);
-
     scene.add(g);
-    addRpEntryPad(dl.entryX, dl.entryZ, 0xf59e0b, 3.5);
-    colliders.push({
-      id: 'rp_dealership',
-      minX: dl.x - dl.width / 2,
-      maxX: dl.x + dl.width / 2,
-      minZ: dl.z - dl.depth / 2,
-      maxZ: dl.z + dl.depth / 2,
-      height: 7.5,
-      tag: 'building',
-    });
+    addRpEntryPad(dl.entryX, dl.entryZ, 0xf59e0b, 3.2);
+    // Indoor sales desk purchase pad!
+    addRpEntryPad(dl.x, dl.z - 1.0, 0xfbbf24, 2.1);
+
+    // Wall-only colliders (center front doorway stays COMPLETELY OPEN!)
+    colliders.push(
+      { id: 'rp_dl_back', minX: dl.x - dl.width / 2, maxX: dl.x + dl.width / 2, minZ: dl.z - dl.depth / 2 - 0.4, maxZ: dl.z - dl.depth / 2 + 0.7, height: 7.2, tag: 'building' },
+      { id: 'rp_dl_left', minX: dl.x - dl.width / 2 - 0.4, maxX: dl.x - dl.width / 2 + 0.5, minZ: dl.z - dl.depth / 2, maxZ: dl.z + dl.depth / 2, height: 7.2, tag: 'building' },
+      { id: 'rp_dl_right', minX: dl.x + dl.width / 2 - 0.5, maxX: dl.x + dl.width / 2 + 0.4, minZ: dl.z - dl.depth / 2, maxZ: dl.z + dl.depth / 2, height: 7.2, tag: 'building' },
+      { id: 'rp_dl_fl', minX: dl.x - dl.width / 2, maxX: dl.x - doorW / 2, minZ: dl.z + dl.depth / 2 - 0.4, maxZ: dl.z + dl.depth / 2 + 0.3, height: 6.5, tag: 'building' },
+      { id: 'rp_dl_fr', minX: dl.x + doorW / 2, maxX: dl.x + dl.width / 2, minZ: dl.z + dl.depth / 2 - 0.4, maxZ: dl.z + dl.depth / 2 + 0.3, height: 6.5, tag: 'building' },
+      { id: 'rp_dl_desk', minX: dl.x - 2.6, maxX: dl.x + 2.6, minZ: dl.z - 4.1, maxZ: dl.z - 2.7, height: 1.2, tag: 'building' },
+    );
   }
 
-  // --- (C) SUMMIT CAFÉ & FUEL at (100, -23), facing south toward boulevard z=0 ---
+  // --- (C) SUMMIT CAFÉ & FUEL (Walk-In Café + Fuel Island) at (100, -23), facing south toward boulevard z=0 ---
   {
     const cf = RP_PLACE_MAP.cafe;
     const g = new THREE.Group();
@@ -708,26 +798,54 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     apron.receiveShadow = true;
     g.add(apron);
 
-    // Modern cedar & dark-steel café kiosk
     const cedarMat = new THREE.MeshStandardMaterial({ color: 0x7c5338, roughness: 0.78 });
-    const steelMat = new THREE.MeshStandardMaterial({ color: 0x16202c, roughness: 0.4, metalness: 0.72 });
+    const innerWoodMat = new THREE.MeshStandardMaterial({ color: 0x5c402c, roughness: 0.6 });
+    const steelMatC = new THREE.MeshStandardMaterial({ color: 0x16202c, roughness: 0.4, metalness: 0.72 });
     const skyGlow = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+    const cafeGlass = new THREE.MeshStandardMaterial({ color: 0xbfe3f5, roughness: 0.12, metalness: 0.35, transparent: true, opacity: 0.45, depthWrite: false });
 
-    const kiosk = new THREE.Mesh(new THREE.BoxGeometry(12, 4.8, 7.5), cedarMat);
-    kiosk.position.set(-3.2, 2.4, -1.6);
-    kiosk.castShadow = true;
-    kiosk.receiveShadow = true;
-    g.add(kiosk);
+    const kX = -3.2;
+    const kZ = -1.6;
+    const kW = 12.0;
+    const kD = 7.6;
+    const kH = 4.8;
+    const doorW = 4.4;
+    const wingW = (kW - doorW) / 2;
 
-    const kioskGlass = new THREE.Mesh(
-      new THREE.BoxGeometry(9.6, 2.8, 0.18),
-      new THREE.MeshStandardMaterial({ color: 0xbfe3f5, roughness: 0.12, metalness: 0.4, transparent: true, opacity: 0.65 }),
-    );
-    kioskGlass.position.set(-3.2, 1.8, 2.2);
-    g.add(kioskGlass);
+    const kFloor = new THREE.Mesh(new THREE.BoxGeometry(kW - 0.3, 0.08, kD - 0.3), innerWoodMat);
+    kFloor.position.set(kX, 0.04, kZ);
+    kFloor.receiveShadow = true;
+    g.add(kFloor);
+
+    const kBack = new THREE.Mesh(new THREE.BoxGeometry(kW, kH, 0.45), cedarMat);
+    kBack.position.set(kX, kH / 2, kZ - kD / 2 + 0.22);
+    g.add(kBack);
+    for (const s of [-1, 1]) {
+      const kSide = new THREE.Mesh(new THREE.BoxGeometry(0.45, kH, kD), cedarMat);
+      kSide.position.set(kX + s * (kW / 2 - 0.22), kH / 2, kZ);
+      g.add(kSide);
+      const wing = new THREE.Mesh(new THREE.BoxGeometry(wingW, 3.2, 0.18), cafeGlass);
+      wing.position.set(kX + s * (doorW / 2 + wingW / 2), 1.6, kZ + kD / 2 - 0.12);
+      g.add(wing);
+    }
+    const kRoof = new THREE.Mesh(new THREE.BoxGeometry(kW + 0.8, 0.42, kD + 1.0), steelMatC);
+    kRoof.position.set(kX, kH + 0.15, kZ);
+    kRoof.castShadow = true;
+    g.add(kRoof);
+    const kLed = new THREE.Mesh(new THREE.BoxGeometry(kW - 2.6, 0.08, 0.35), new THREE.MeshBasicMaterial({ color: 0xe0f2fe }));
+    kLed.position.set(kX, kH - 0.12, kZ);
+    g.add(kLed);
+
+    // Indoor Espresso Counter
+    const barCounter = new THREE.Mesh(new THREE.BoxGeometry(5.8, 1.05, 1.15), steelMatC);
+    barCounter.position.set(kX, 0.525, kZ - 1.8);
+    g.add(barCounter);
+    const espressoBox = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.65, 0.55), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.7, roughness: 0.28 }));
+    espressoBox.position.set(kX - 1.2, 1.38, kZ - 1.8);
+    g.add(espressoBox);
 
     // Cantilevered fuel station canopy + 2 fuel pump islands
-    const canopyRoof = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.55, 8.5), steelMat);
+    const canopyRoof = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.55, 8.5), steelMatC);
     canopyRoof.position.set(4.5, 4.9, 3.6);
     canopyRoof.castShadow = true;
     g.add(canopyRoof);
@@ -736,30 +854,27 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     g.add(canopyEdge);
 
     for (const px of [1.4, 7.6]) {
-      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 4.8, 10), steelMat);
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 4.8, 8), steelMatC);
       col.position.set(px, 2.4, 3.6);
-      col.castShadow = true;
       g.add(col);
       const pump = new THREE.Mesh(new THREE.BoxGeometry(0.7, 1.7, 0.55), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.35, metalness: 0.4 }));
       pump.position.set(px, 0.85, 4.7);
-      pump.castShadow = true;
       g.add(pump);
       const screen = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.36, 0.06), skyGlow);
       screen.position.set(px, 1.35, 4.99);
       g.add(screen);
     }
 
-    // Two cozy patio tables & umbrellas outside the café window
+    // Two cozy patio tables & umbrellas outside
     for (const tx of [-6.8, -2.8]) {
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.4, 8), steelMat);
-      pole.position.set(tx, 1.2, 4.2);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.4, 6), steelMatC);
+      pole.position.set(tx, 1.2, 4.4);
       g.add(pole);
       const umbrella = new THREE.Mesh(new THREE.ConeGeometry(1.5, 0.55, 8), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.8 }));
-      umbrella.position.set(tx, 2.45, 4.2);
-      umbrella.castShadow = true;
+      umbrella.position.set(tx, 2.45, 4.4);
       g.add(umbrella);
-      const table = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.08, 12), cedarMat);
-      table.position.set(tx, 0.82, 4.2);
+      const table = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 0.08, 10), cedarMat);
+      table.position.set(tx, 0.82, 4.4);
       g.add(table);
     }
 
@@ -767,21 +882,22 @@ export function buildWorld(scene: THREE.Scene, textures: ProceduralTexturePack):
     sign.position.set(0.4, 6.2, 2.25);
     g.add(sign);
 
-    const cafeLight = new THREE.PointLight(0xe0f2fe, 65, 28, 1.35);
-    cafeLight.position.set(2.5, 4.4, 4.2);
-    g.add(cafeLight);
-
     scene.add(g);
-    addRpEntryPad(cf.entryX, cf.entryZ, 0x38bdf8, 3.2);
-    colliders.push({
-      id: 'rp_cafe_kiosk',
-      minX: cf.x - 9.2,
-      maxX: cf.x + 2.8,
-      minZ: cf.z - 5.4,
-      maxZ: cf.z + 2.2,
-      height: 5.0,
-      tag: 'building',
-    });
+    addRpEntryPad(cf.entryX, cf.entryZ, 0x38bdf8, 3.0);
+    // Indoor espresso bar order pad!
+    addRpEntryPad(cf.x + kX, cf.z + kZ + 0.6, 0x7dd3fc, 1.8);
+
+    // Wall-only colliders for walk-in café kiosk
+    const cx = cf.x + kX;
+    const cz = cf.z + kZ;
+    colliders.push(
+      { id: 'rp_cf_back', minX: cx - kW / 2, maxX: cx + kW / 2, minZ: cz - kD / 2 - 0.3, maxZ: cz - kD / 2 + 0.5, height: kH, tag: 'building' },
+      { id: 'rp_cf_left', minX: cx - kW / 2 - 0.3, maxX: cx - kW / 2 + 0.5, minZ: cz - kD / 2, maxZ: cz + kD / 2, height: kH, tag: 'building' },
+      { id: 'rp_cf_right', minX: cx + kW / 2 - 0.5, maxX: cx + kW / 2 + 0.3, minZ: cz - kD / 2, maxZ: cz + kD / 2, height: kH, tag: 'building' },
+      { id: 'rp_cf_fl', minX: cx - kW / 2, maxX: cx - doorW / 2, minZ: cz + kD / 2 - 0.3, maxZ: cz + kD / 2 + 0.3, height: 3.4, tag: 'building' },
+      { id: 'rp_cf_fr', minX: cx + doorW / 2, maxX: cx + kW / 2, minZ: cz + kD / 2 - 0.3, maxZ: cz + kD / 2 + 0.3, height: 3.4, tag: 'building' },
+      { id: 'rp_cf_bar', minX: cx - 2.9, maxX: cx + 2.9, minZ: cz - 2.4, maxZ: cz - 1.2, height: 1.2, tag: 'building' },
+    );
   }
 
   // 8. Asphalt 8 Stunt Launch Ramps with glowing amber chevron lips

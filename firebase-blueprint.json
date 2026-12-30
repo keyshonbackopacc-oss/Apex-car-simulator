@@ -81,6 +81,7 @@
         "isCreator": { "type": "boolean" },
         "ownedCars": { "type": "array" },
         "inventory": { "type": "object" },
+        "lastGiftId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -97,6 +98,25 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["slug", "displayName", "uid", "createdAt"]
+    },
+    "MoneyGift": {
+      "title": "MoneyGift",
+      "description": "Peer-to-peer in-game currency gift transfer between racers (creator gifts do not deduct balance).",
+      "type": "object",
+      "properties": {
+        "giftId": { "type": "string", "minLength": 4, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fromName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "toUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "toName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "amount": { "type": "integer" },
+        "isCreatorGift": { "type": "boolean" },
+        "note": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["pending", "claimed"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["giftId", "fromUid", "fromName", "toUid", "toName", "amount", "isCreatorGift", "note", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -127,6 +147,10 @@
     "/rooms/{roomId}": {
       "schema": { "$ref": "#/entities/OnlineRoom" },
       "description": "Active multiplayer lobby metadata."
+    },
+    "/moneyGifts/{giftId}": {
+      "schema": { "$ref": "#/entities/MoneyGift" },
+      "description": "Pending and claimed in-game money gifts sent between racers."
     }
   }
 }

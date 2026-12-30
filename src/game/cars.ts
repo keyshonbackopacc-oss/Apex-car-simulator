@@ -830,18 +830,8 @@ export function buildJesko(textures: ProceduralTexturePack): CarRig {
   // Subtle shark-fin antenna, door handles & panel cutlines
   addBodyMicroDetails(bodyTilt, 1.24, -0.58, 0.955, 0.7, 0.05, paintMat, carbonMat);
 
-  // Headlight beams
+  // Fast zero-shader-cost headlights (uses emissive lenses + ground beam cones instead of SpotLights for smooth mobile FPS)
   const headlightSpots: THREE.SpotLight[] = [];
-  for (const s of [-1, 1]) {
-    const spot = new THREE.SpotLight(0xfff7e6, 0, 56, Math.PI / 5.2, 0.55, 1.3);
-    spot.position.set(s * 0.6, 0.58, 2.15);
-    const tgt = new THREE.Object3D();
-    tgt.position.set(s * 0.45, -0.25, 16);
-    bodyTilt.add(tgt);
-    spot.target = tgt;
-    bodyTilt.add(spot);
-    headlightSpots.push(spot);
-  }
 
   // Detailed Cockpit Interior with sculpted light-silver racing bucket seats (visible through glass!)
   const whiteSeatMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.68, metalness: 0.06 });
@@ -1104,18 +1094,8 @@ export function buildRx8(textures: ProceduralTexturePack): CarRig {
   rx8Plate.rotation.y = Math.PI;
   bodyTilt.add(rx8Plate);
 
-  // Headlight beams
+  // Fast zero-shader-cost headlights
   const headlightSpots: THREE.SpotLight[] = [];
-  for (const s of [-1, 1]) {
-    const spot = new THREE.SpotLight(0xfff4d6, 0, 48, Math.PI / 5.4, 0.55, 1.35);
-    spot.position.set(s * 0.58, 0.64, 2.08);
-    const tgt = new THREE.Object3D();
-    tgt.position.set(s * 0.4, -0.22, 15);
-    bodyTilt.add(tgt);
-    spot.target = tgt;
-    bodyTilt.add(spot);
-    headlightSpots.push(spot);
-  }
 
   // Detailed Cockpit Interior with sculpted bucket seats
   const dash = new THREE.Mesh(new THREE.BoxGeometry(1.24, 0.26, 0.46), interiorMat);
@@ -1371,18 +1351,8 @@ export function buildFaroza912(textures: ProceduralTexturePack): CarRig {
   plate.rotation.y = Math.PI;
   bodyTilt.add(plate);
 
-  // Headlight spots
+  // Fast zero-shader-cost headlights
   const headlightSpots: THREE.SpotLight[] = [];
-  for (const s of [-1, 1]) {
-    const spot = new THREE.SpotLight(0xf0f9ff, 0, 52, Math.PI / 5.3, 0.55, 1.3);
-    spot.position.set(s * 0.6, 0.64, 2.2);
-    const tgt = new THREE.Object3D();
-    tgt.position.set(s * 0.4, -0.22, 16);
-    bodyTilt.add(tgt);
-    spot.target = tgt;
-    bodyTilt.add(spot);
-    headlightSpots.push(spot);
-  }
 
   // Cockpit interior with sculpted bucket seats
   const dash = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.26, 0.48), interiorMat);
@@ -1645,18 +1615,8 @@ export function buildTrizenL(textures: ProceduralTexturePack): CarRig {
   plate.rotation.y = Math.PI;
   bodyTilt.add(plate);
 
-  // Headlight spots
+  // Fast zero-shader-cost headlights
   const headlightSpots: THREE.SpotLight[] = [];
-  for (const s of [-1, 1]) {
-    const spot = new THREE.SpotLight(0xfff7e6, 0, 56, Math.PI / 5.2, 0.55, 1.3);
-    spot.position.set(s * 0.65, 0.65, 2.25);
-    const tgt = new THREE.Object3D();
-    tgt.position.set(s * 0.42, -0.24, 16);
-    bodyTilt.add(tgt);
-    spot.target = tgt;
-    bodyTilt.add(spot);
-    headlightSpots.push(spot);
-  }
 
   // Cockpit interior with sculpted bucket seats
   const dash = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.25, 0.48), carbonMat);

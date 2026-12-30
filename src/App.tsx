@@ -7,14 +7,18 @@ import {
   CloudRain,
   Coffee,
   DoorOpen,
+  Gift,
   Globe,
+  Home,
   Lightbulb,
   Lock,
+  LogIn,
   MapPin,
   Moon,
   MoreHorizontal,
   Play,
   RotateCw,
+  Settings,
   ShoppingBag,
   SlidersHorizontal,
   Snowflake,
@@ -28,6 +32,7 @@ import {
   Wallet,
   Warehouse,
 } from 'lucide-react';
+import { ControlSettingsModal } from './components/ControlSettingsModal';
 import { GarageModal } from './components/GarageModal';
 import { GearShifter } from './components/GearShifter';
 import { LegalModal } from './components/LegalModal';
@@ -39,6 +44,7 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { RaceHudBadge, RaceOverlay } from './components/RaceOverlay';
 import { RpPlaceModal } from './components/RpPlaceModal';
 import { SocialModal } from './components/SocialModal';
+import { SteeringArrows, TiltSteeringBadge, type SteeringMode } from './components/SteeringControls';
 import { SteeringWheel } from './components/SteeringWheel';
 import { TouchJoystick } from './components/TouchJoystick';
 import { auth, googleProvider } from './firebase';
@@ -77,6 +83,8 @@ import {
   loadOrCreateCloudWallet,
   persistCloudWallet,
   saveLocalWallet,
+  subscribeIncomingGifts,
+  type MoneyGiftDoc,
   type WalletState,
 } from './services/economy';
 import { MultiplayerClient, type ChatMessage } from './services/multiplayer';
@@ -152,6 +160,21 @@ const STORAGE_KEY = 'apex_drive_prefs_v1';
 interface SavedPrefs {
   transmission: TransmissionMode;
   paints: Record<CarId, number>;
+  buttonScale: number;
+  steerMode: SteeringMode;
+  tiltSensitivity: number;
+}
+
+function clampButtonScale(val: unknown): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 1.0;
+  return Math.max(0.75, Math.min(1.4, Math.round(n * 20) / 20));
+}
+
+function clampTiltSens(val: unknown): number {
+  const n = Number(val);
+  if (!Number.isFinite(n)) return 1.3;
+  return Math.max(0.7, Math.min(2.2, Math.round(n * 10) / 10));
 }
 
 function loadPrefs(): SavedPrefs {
@@ -159,6 +182,8 @@ function loadPrefs(): SavedPrefs {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<SavedPrefs>;
+      const steerMode: SteeringMode =
+        parsed.steerMode === 'arrows' || parsed.steerMode === 'tilt' ? parsed.steerMode : 'wheel';
       return {
         transmission: parsed.transmission === 'manual' ? 'manual' : 'auto',
         paints: {
@@ -167,12 +192,21 @@ function loadPrefs(): SavedPrefs {
           trizenl: typeof parsed.paints?.trizenl === 'number' ? parsed.paints.trizenl : 0,
           rx8: typeof parsed.paints?.rx8 === 'number' ? parsed.paints.rx8 : 0,
         },
+        buttonScale: clampButtonScale(parsed.buttonScale),
+        steerMode,
+        tiltSensitivity: clampTiltSens(parsed.tiltSensitivity),
       };
     }
   } catch {
     // ignore storage errors
   }
-  return { transmission: 'auto', paints: { jesko: 0, faroza912: 0, trizenl: 0, rx8: 0 } };
+  return {
+    transmission: 'auto',
+    paints: { jesko: 0, faroza912: 0, trizenl: 0, rx8: 0 },
+    buttonScale: 1.0,
+    steerMode: 'wheel',
+    tiltSensitivity: 1.3,
+  };
 }
 
 export default function App() {
@@ -186,11 +220,19 @@ export default function App() {
   const [socialOpen, setSocialOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
   const [legalOpen, setLegalOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [camPanelOpen, setCamPanelOpen] = useState(false);
   const [weatherPanelOpen, setWeatherPanelOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [audioOn, setAudioOn] = useState(true);
   const [selectedPaints, setSelectedPaints] = useState<Record<CarId, number>>(initialPrefs.current.paints);
+  const [buttonScale, setButtonScale] = useState<number>(initialPrefs.current.buttonScale);
+  const [steerMode, setSteerMode] = useState<SteeringMode>(initialPrefs.current.steerMode);
+  const [tiltSensitivity, setTiltSensitivity] = useState<number>(initialPrefs.current.tiltSensitivity);
+  const [tiltStatus, setTiltStatus] = useState<'idle' | 'active' | 'denied' | 'unsupported'>('idle');
+  const [tiltSteerVis, setTiltSteerVis] = useState(0);
+  const tiltZeroOffsetRef = useRef(0);
+  const lastRawTiltRef = useRef(0);
   const [camSettings, setCamSettings] = useState<CameraSettings>({
     mode: 'chase',
     fixedCam: false,
@@ -217,6 +259,8 @@ export default function App() {
 
   // RP Economy & Places state
   const [wallet, setWallet] = useState<WalletState>(() => loadLocalWallet());
+  const [incomingGifts, setIncomingGifts] = useState<MoneyGiftDoc[]>([]);
+  const [socialInitialTab, setSocialInitialTab] = useState<'rooms' | 'friends' | 'gifts'>('rooms');
   const [rpPlaceOpen, setRpPlaceOpen] = useState<RpPlaceId | null>(null);
   const [rpMenuOpen, setRpMenuOpen] = useState(false);
   const [shiftEndsAt, setShiftEndsAt] = useState<Record<RpPlaceId, number>>({
@@ -356,12 +400,15 @@ export default function App() {
   useEffect(() => {
     let unsubFriends: (() => void) | null = null;
     let unsubRooms: (() => void) | null = null;
+    let unsubGifts: (() => void) | null = null;
 
     const unsubAuth = onAuthStateChanged(auth, async (user) => {
       unsubFriends?.();
       unsubFriends = null;
       unsubRooms?.();
       unsubRooms = null;
+      unsubGifts?.();
+      unsubGifts = null;
 
       if (!user) {
         authUidRef.current = null;
@@ -369,6 +416,7 @@ export default function App() {
         setProfile(null);
         setFriendRelations([]);
         setPublicRooms([]);
+        setIncomingGifts([]);
         const localW = loadLocalWallet();
         walletRef.current = localW;
         setWallet(localW);
@@ -398,6 +446,7 @@ export default function App() {
         }
         unsubFriends = subscribeFriendRelations(user.uid, setFriendRelations);
         unsubRooms = subscribePublicRooms(setPublicRooms);
+        unsubGifts = subscribeIncomingGifts(user.uid, setIncomingGifts);
       } catch (err) {
         setAuthError(err instanceof Error ? err.message : 'Failed to load profile.');
       }
@@ -407,6 +456,7 @@ export default function App() {
       unsubAuth();
       unsubFriends?.();
       unsubRooms?.();
+      unsubGifts?.();
     };
   }, [showToast]);
 
@@ -436,13 +486,169 @@ export default function App() {
     }
   }, [hud.raceFinished, hud.raceWon, profile]);
 
-  const persistPrefs = useCallback((transmission: TransmissionMode, paints: Record<CarId, number>) => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ transmission, paints }));
-    } catch {
-      // ignore
+  const persistPrefs = useCallback(
+    (
+      transmission: TransmissionMode,
+      paints: Record<CarId, number>,
+      overrides?: Partial<Pick<SavedPrefs, 'buttonScale' | 'steerMode' | 'tiltSensitivity'>>,
+    ) => {
+      try {
+        localStorage.setItem(
+          STORAGE_KEY,
+          JSON.stringify({
+            transmission,
+            paints,
+            buttonScale: overrides?.buttonScale ?? buttonScale,
+            steerMode: overrides?.steerMode ?? steerMode,
+            tiltSensitivity: overrides?.tiltSensitivity ?? tiltSensitivity,
+          }),
+        );
+      } catch {
+        // ignore
+      }
+    },
+    [buttonScale, steerMode, tiltSensitivity],
+  );
+
+  const requestTiltPermission = useCallback(async () => {
+    if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) {
+      setTiltStatus('unsupported');
+      return;
     }
-  }, []);
+    const devEvt = DeviceOrientationEvent as unknown as {
+      requestPermission?: () => Promise<'granted' | 'denied'>;
+    };
+    if (typeof devEvt.requestPermission === 'function') {
+      try {
+        const res = await devEvt.requestPermission();
+        if (res === 'granted') {
+          setTiltStatus('active');
+          showToast('Phone Tilt steering enabled!');
+        } else {
+          setTiltStatus('denied');
+          showToast('Tilt sensor permission blocked.');
+        }
+      } catch {
+        setTiltStatus('denied');
+      }
+    } else {
+      setTiltStatus('active');
+    }
+  }, [showToast]);
+
+  const handleCalibrateTilt = useCallback(() => {
+    tiltZeroOffsetRef.current = lastRawTiltRef.current;
+    showToast('Tilt center calibrated!');
+  }, [showToast]);
+
+  const handleChangeButtonScale = useCallback(
+    (val: number) => {
+      const clamped = clampButtonScale(val);
+      setButtonScale(clamped);
+      persistPrefs(hud.transmission, selectedPaints, { buttonScale: clamped });
+    },
+    [hud.transmission, persistPrefs, selectedPaints],
+  );
+
+  const handleChangeSteerMode = useCallback(
+    (mode: SteeringMode) => {
+      setSteerMode(mode);
+      persistPrefs(hud.transmission, selectedPaints, { steerMode: mode });
+      if (engineRef.current) {
+        engineRef.current.inputs.steer = 0;
+        engineRef.current.inputs.steerFromWheel = false;
+      }
+      setTiltSteerVis(0);
+      if (mode === 'tilt') {
+        void requestTiltPermission();
+      }
+    },
+    [hud.transmission, persistPrefs, requestTiltPermission, selectedPaints],
+  );
+
+  const handleChangeTiltSensitivity = useCallback(
+    (val: number) => {
+      const clamped = clampTiltSens(val);
+      setTiltSensitivity(clamped);
+      persistPrefs(hud.transmission, selectedPaints, { tiltSensitivity: clamped });
+    },
+    [hud.transmission, persistPrefs, selectedPaints],
+  );
+
+  const handleResetControlSettings = useCallback(() => {
+    setButtonScale(1.0);
+    setSteerMode('wheel');
+    setTiltSensitivity(1.3);
+    tiltZeroOffsetRef.current = 0;
+    setTiltSteerVis(0);
+    if (engineRef.current) {
+      engineRef.current.inputs.steer = 0;
+      engineRef.current.inputs.steerFromWheel = false;
+    }
+    persistPrefs(hud.transmission, selectedPaints, {
+      buttonScale: 1.0,
+      steerMode: 'wheel',
+      tiltSensitivity: 1.3,
+    });
+    showToast('Controls reset to defaults');
+  }, [hud.transmission, persistPrefs, selectedPaints, showToast]);
+
+  // Real DeviceOrientation listener when Phone Tilt steering is active
+  useEffect(() => {
+    if (steerMode !== 'tilt' || !hud.started || !hud.inCar) {
+      return;
+    }
+    if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) {
+      setTiltStatus('unsupported');
+      return;
+    }
+    let receivedEvent = false;
+    const onOrientation = (ev: DeviceOrientationEvent) => {
+      if (ev.beta === null && ev.gamma === null) return;
+      receivedEvent = true;
+      setTiltStatus('active');
+
+      // Determine landscape screen rotation angle so tilting left/right matches player view
+      const angle =
+        typeof window.screen?.orientation?.angle === 'number'
+          ? window.screen.orientation.angle
+          : Number((window as unknown as { orientation?: number }).orientation || 0);
+      let rawDeg = 0;
+      if (angle === 90) {
+        rawDeg = ev.beta ?? 0;
+      } else if (angle === 270 || angle === -90) {
+        rawDeg = -(ev.beta ?? 0);
+      } else {
+        rawDeg = ev.gamma ?? 0;
+      }
+      lastRawTiltRef.current = rawDeg;
+
+      const delta = rawDeg - tiltZeroOffsetRef.current;
+      const deadzone = 2.5;
+      let norm = 0;
+      if (Math.abs(delta) > deadzone) {
+        const signed = delta > 0 ? delta - deadzone : delta + deadzone;
+        norm = Math.max(-1, Math.min(1, (signed / 28) * tiltSensitivity));
+      }
+      setTiltSteerVis(norm);
+      if (engineRef.current) {
+        engineRef.current.inputs.steer = norm;
+        engineRef.current.inputs.steerFromWheel = Math.abs(norm) > 0.01;
+      }
+    };
+
+    window.addEventListener('deviceorientation', onOrientation, true);
+    const checkTimer = window.setTimeout(() => {
+      if (!receivedEvent) {
+        setTiltStatus((prev) => (prev === 'active' ? prev : 'idle'));
+      }
+    }, 1200);
+
+    return () => {
+      window.removeEventListener('deviceorientation', onOrientation, true);
+      window.clearTimeout(checkTimer);
+    };
+  }, [steerMode, hud.started, hud.inCar, tiltSensitivity]);
 
   const handleSteerChange = useCallback((val: number, fromWheel: boolean) => {
     if (!engineRef.current) return;
@@ -607,7 +813,15 @@ export default function App() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError(err instanceof Error ? err.message : 'Sign-in cancelled or failed.');
+      const msg = err instanceof Error ? err.message : '';
+      if (msg.includes('unauthorized-domain')) {
+        const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+        setAuthError(
+          `Add "${host}" to Firebase Console → Authentication → Settings → Authorized domains (project gen-lang-client-0457599337) to sign in here.`,
+        );
+      } else {
+        setAuthError(msg || 'Sign-in cancelled or failed.');
+      }
     } finally {
       setAuthLoading(false);
     }
@@ -709,6 +923,29 @@ export default function App() {
     winRecordedRef.current = false;
     engineRef.current?.setGameMode('race');
     engineRef.current?.startGame();
+  }, []);
+
+  const handleReturnToMenu = useCallback(() => {
+    mpRef.current?.disconnect();
+    setConnectedRoomId('');
+    setConnectedPlayerCount(0);
+    setChatMessages([]);
+    setGasPressed(false);
+    setBrakePressed(false);
+    setSprinting(false);
+    setTiltSteerVis(0);
+    setCamPanelOpen(false);
+    setWeatherPanelOpen(false);
+    setMoreOpen(false);
+    setRpMenuOpen(false);
+    setRpPlaceOpen(null);
+    setGarageOpen(false);
+    setSettingsOpen(false);
+    setShopOpen(false);
+    setSocialOpen(false);
+    winRecordedRef.current = false;
+    engineRef.current?.setPlayScope('offline');
+    engineRef.current?.returnToMenu();
   }, []);
 
   const handleGasDown = (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -819,6 +1056,36 @@ export default function App() {
                 <Wallet className="w-3.5 h-3.5" />
                 {wallet.isCreator ? '∞ CREATOR' : formatCash(wallet.cash, false)}
               </div>
+              {!userSignedIn ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSocialInitialTab('rooms');
+                    setSocialOpen(true);
+                  }}
+                  className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-500 hover:bg-amber-400 px-3 sm:px-3.5 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold text-slate-950 shadow-lg whitespace-nowrap transition-colors"
+                >
+                  <LogIn className="w-3.5 h-3.5" />
+                  Sign In
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSocialInitialTab('gifts');
+                    setSocialOpen(true);
+                  }}
+                  className="relative flex items-center gap-1.5 rounded-xl border border-emerald-400/50 bg-slate-950/92 hover:bg-slate-900 px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-bold text-emerald-300 shadow-lg whitespace-nowrap transition-colors"
+                >
+                  <Gift className="w-3.5 h-3.5" />
+                  Gift
+                  {incomingGifts.length > 0 && (
+                    <span className="rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">
+                      {incomingGifts.length}
+                    </span>
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setRpPlaceOpen('dealership')}
@@ -826,6 +1093,14 @@ export default function App() {
               >
                 <CarFront className="w-3.5 h-3.5" />
                 Dealership
+              </button>
+              <button
+                type="button"
+                onClick={() => setSettingsOpen(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-white/25 bg-slate-950/92 hover:bg-slate-900 px-2.5 sm:px-3 py-1.5 sm:py-2 text-[11px] sm:text-xs font-semibold text-white shadow-lg whitespace-nowrap transition-colors"
+              >
+                <Settings className="w-3.5 h-3.5 text-sky-400" />
+                Settings
               </button>
               <button
                 type="button"
@@ -1123,7 +1398,10 @@ export default function App() {
               {/* Friends & Rooms Button */}
               <button
                 type="button"
-                onClick={() => setSocialOpen(true)}
+                onClick={() => {
+                  setSocialInitialTab('rooms');
+                  setSocialOpen(true);
+                }}
                 className="relative flex items-center gap-1 rounded-lg border border-white/30 bg-slate-950/92 hover:bg-slate-800 px-2 py-1 text-[10px] sm:text-[11px] font-bold text-white whitespace-nowrap shadow-lg"
               >
                 <Users className="w-3.5 h-3.5 text-sky-400" />
@@ -1134,6 +1412,39 @@ export default function App() {
                   </span>
                 )}
               </button>
+
+              {/* Sign In (when guest) OR Gift Money Button (when signed in) */}
+              {!userSignedIn ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSocialInitialTab('rooms');
+                    setSocialOpen(true);
+                  }}
+                  className="flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-500 hover:bg-amber-400 px-2 py-1 text-[10px] sm:text-[11px] font-bold text-slate-950 whitespace-nowrap shadow-lg"
+                >
+                  <LogIn className="w-3 h-3" />
+                  Sign In
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSocialInitialTab('gifts');
+                    setSocialOpen(true);
+                  }}
+                  title="Gift Money & Incoming Gifts"
+                  className="relative flex items-center gap-1 rounded-lg border border-emerald-400/50 bg-slate-950/92 hover:bg-slate-800 px-2 py-1 text-[10px] sm:text-[11px] font-bold text-emerald-300 whitespace-nowrap shadow-lg"
+                >
+                  <Gift className="w-3 h-3" />
+                  <span className="hidden sm:inline">Gift</span>
+                  {incomingGifts.length > 0 && (
+                    <span className="rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+                      {incomingGifts.length}
+                    </span>
+                  )}
+                </button>
+              )}
 
               {/* Wallet Cash Readout */}
               <button
@@ -1322,6 +1633,16 @@ export default function App() {
 
                 <button
                   type="button"
+                  onClick={() => setSettingsOpen(true)}
+                  aria-label="Game Settings"
+                  title="Button Size & Steering Settings"
+                  className="w-7 h-7 rounded-lg border border-white/30 bg-slate-950/92 hover:bg-slate-800 flex items-center justify-center text-sky-400 shadow-lg"
+                >
+                  <Settings className="w-3.5 h-3.5" />
+                </button>
+
+                <button
+                  type="button"
                   onClick={() => setShopOpen(true)}
                   aria-label="Store and Support"
                   title="Store and Support"
@@ -1363,6 +1684,18 @@ export default function App() {
                   }`}
                 />
                 <span className="hidden sm:inline font-mono-num">{hud.clockLabel}</span>
+              </button>
+
+              {/* Main Menu Button */}
+              <button
+                type="button"
+                onClick={handleReturnToMenu}
+                aria-label="Main Menu"
+                title="Return to Main Menu"
+                className="h-7 px-2 rounded-lg border border-white/30 bg-slate-950/92 hover:bg-slate-800 flex items-center gap-1 text-[10px] sm:text-[11px] font-bold text-white transition-colors shadow-lg whitespace-nowrap"
+              >
+                <Home className="w-3.5 h-3.5 text-rose-400" />
+                <span className="hidden sm:inline">Menu</span>
               </button>
 
               {/* Compact More Menu button on phones/tablets so buttons never block the car */}
@@ -1445,6 +1778,17 @@ export default function App() {
                     type="button"
                     onClick={() => {
                       setMoreOpen(false);
+                      setSettingsOpen(true);
+                    }}
+                    className="flex items-center justify-center gap-1.5 rounded-lg border border-white/25 bg-slate-900 hover:bg-slate-800 px-2 py-2 text-[11px] font-semibold text-sky-300"
+                  >
+                    <Settings className="w-3.5 h-3.5" />
+                    Controls
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreOpen(false);
                       setShopOpen(true);
                     }}
                     className="flex items-center justify-center gap-1.5 rounded-lg border border-white/25 bg-slate-900 hover:bg-slate-800 px-2 py-2 text-[11px] font-semibold text-amber-300"
@@ -1452,7 +1796,15 @@ export default function App() {
                     <Sparkles className="w-3.5 h-3.5" />
                     Store
                   </button>
-                  <div className="flex items-center justify-center">
+                  <button
+                    type="button"
+                    onClick={handleReturnToMenu}
+                    className="flex items-center justify-center gap-1.5 col-span-2 rounded-lg border border-rose-400/45 bg-rose-500/15 hover:bg-rose-500/25 px-2 py-2 text-[11px] font-bold text-rose-200"
+                  >
+                    <Home className="w-3.5 h-3.5" />
+                    Main Menu
+                  </button>
+                  <div className="flex items-center justify-center col-span-2">
                     <PWAInstallButton />
                   </div>
                 </div>
@@ -1619,13 +1971,30 @@ export default function App() {
 
           {/* BOTTOM ROW: Controls */}
           <div className="flex items-end justify-between gap-3">
-            {/* Bottom-Left: Steering Wheel (In-Car) OR Virtual Joystick (First-Person On-Foot) */}
-            <div className="pointer-events-auto flex items-end gap-3">
+            {/* Bottom-Left: Steering Control (Wheel / Arrows / Phone Tilt) OR Virtual Joystick */}
+            <div
+              className="pointer-events-auto flex items-end gap-3"
+              style={{
+                transform: `scale(${buttonScale})`,
+                transformOrigin: 'bottom left',
+              }}
+            >
               {hud.inCar ? (
-                <SteeringWheel
-                  externalAngleNorm={hud.steerVisual}
-                  onSteerChange={handleSteerChange}
-                />
+                steerMode === 'arrows' ? (
+                  <SteeringArrows onSteerChange={handleSteerChange} />
+                ) : steerMode === 'tilt' ? (
+                  <TiltSteeringBadge
+                    steerNorm={tiltSteerVis}
+                    status={tiltStatus}
+                    onCalibrate={handleCalibrateTilt}
+                    onEnableTilt={() => void requestTiltPermission()}
+                  />
+                ) : (
+                  <SteeringWheel
+                    externalAngleNorm={hud.steerVisual}
+                    onSteerChange={handleSteerChange}
+                  />
+                )
               ) : (
                 <div className="flex items-end gap-2.5">
                   <TouchJoystick onMove={handleJoystickMove} />
@@ -1667,7 +2036,9 @@ export default function App() {
                   className="pointer-events-auto flex items-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-500 hover:bg-emerald-400 px-3.5 py-1.5 text-xs font-bold text-slate-950 shadow-2xl whitespace-nowrap"
                 >
                   <MapPin className="w-3.5 h-3.5" />
-                  Enter {RP_PLACE_MAP[hud.nearRpPlace].name}
+                  {hud.inCar
+                    ? `Shop ${RP_PLACE_MAP[hud.nearRpPlace].shortLabel}`
+                    : `Buy at ${RP_PLACE_MAP[hud.nearRpPlace].shortLabel} Counter`}
                 </button>
               )}
 
@@ -1705,6 +2076,10 @@ export default function App() {
               <div
                 onPointerDown={(e) => e.stopPropagation()}
                 className="pointer-events-auto flex items-end gap-1.5 sm:gap-2"
+                style={{
+                  transform: `scale(${buttonScale})`,
+                  transformOrigin: 'bottom right',
+                }}
               >
                 {/* Handbrake + Brake + Gas Pedals */}
                 <div className="flex items-end gap-1.5">
@@ -1834,6 +2209,25 @@ export default function App() {
         onStartOnlineRace={handleStartOnlineRace}
         onSendChat={handleSendChat}
         onStartOfflineRace={handleStartOfflineRace}
+        initialTab={socialInitialTab}
+        wallet={wallet}
+        incomingGifts={incomingGifts}
+        onGiftSent={(nextCash, msg) => {
+          if (typeof nextCash === 'number' && !walletRef.current.isCreator) {
+            const next = { ...walletRef.current, cash: nextCash };
+            walletRef.current = next;
+            setWallet(next);
+          }
+          showToast(msg);
+        }}
+        onGiftClaimed={(newCash, msg) => {
+          if (!walletRef.current.isCreator) {
+            const next = { ...walletRef.current, cash: newCash };
+            walletRef.current = next;
+            setWallet(next);
+          }
+          showToast(msg);
+        }}
       />
 
       {/* Apex Garage Showroom Modal */}
@@ -1887,6 +2281,24 @@ export default function App() {
       <LegalModal
         open={legalOpen}
         onClose={() => setLegalOpen(false)}
+      />
+
+      {/* Game Settings: Button Size & Steering Mode */}
+      <ControlSettingsModal
+        open={settingsOpen}
+        buttonScale={buttonScale}
+        steerMode={steerMode}
+        tiltSensitivity={tiltSensitivity}
+        tiltStatus={tiltStatus}
+        onClose={() => setSettingsOpen(false)}
+        onChangeButtonScale={handleChangeButtonScale}
+        onChangeSteerMode={handleChangeSteerMode}
+        onChangeTiltSensitivity={handleChangeTiltSensitivity}
+        onRequestTiltPermission={() => void requestTiltPermission()}
+        onCalibrateTilt={handleCalibrateTilt}
+        onResetDefaults={handleResetControlSettings}
+        inGame={hud.started}
+        onReturnToMenu={handleReturnToMenu}
       />
 
       <OfflineIndicator />

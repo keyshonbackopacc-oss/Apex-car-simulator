@@ -3,6 +3,7 @@ import {
   Check,
   Copy,
   Flag,
+  Gift,
   Globe,
   LogOut,
   Plus,
@@ -12,6 +13,15 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { formatCash } from '../game/economy';
+import {
+  claimMoneyGift,
+  MAX_CREATOR_GIFT,
+  MAX_PLAYER_GIFT,
+  sendMoneyGift,
+  type MoneyGiftDoc,
+  type WalletState,
+} from '../services/economy';
 import type { ChatMessage } from '../services/multiplayer';
 import {
   addFriendByCode,
@@ -47,6 +57,11 @@ interface SocialModalProps {
   onStartOnlineRace: () => void;
   onSendChat: (text: string) => void;
   onStartOfflineRace: () => void;
+  initialTab?: 'rooms' | 'friends' | 'gifts';
+  wallet: WalletState;
+  incomingGifts: MoneyGiftDoc[];
+  onGiftSent: (nextCash: number | null, message: string) => void;
+  onGiftClaimed: (newCash: number, message: string) => void;
 }
 
 export const SocialModal: React.FC<SocialModalProps> = ({
@@ -69,8 +84,13 @@ export const SocialModal: React.FC<SocialModalProps> = ({
   onStartOnlineRace,
   onSendChat,
   onStartOfflineRace,
+  initialTab = 'rooms',
+  wallet,
+  incomingGifts,
+  onGiftSent,
+  onGiftClaimed,
 }) => {
-  const [tab, setTab] = useState<'rooms' | 'friends'>('rooms');
+  const [tab, setTab] = useState<'rooms' | 'friends' | 'gifts'>(initialTab);
   const [copiedCode, setCopiedCode] = useState(false);
   const [friendCodeInput, setFriendCodeInput] = useState('');
   const [friendMsg, setFriendMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -80,6 +100,15 @@ export const SocialModal: React.FC<SocialModalProps> = ({
   const [usernameStatus, setUsernameStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [usernameBusy, setUsernameBusy] = useState(false);
 
+  const [giftTargetQuery, setGiftTargetQuery] = useState('');
+  const [giftTargetUid, setGiftTargetUid] = useState('');
+  const [giftTargetName, setGiftTargetName] = useState('');
+  const [giftAmountInput, setGiftAmountInput] = useState('1000');
+  const [giftNoteInput, setGiftNoteInput] = useState('');
+  const [giftBusy, setGiftBusy] = useState(false);
+  const [giftMsg, setGiftMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [claimingGiftId, setClaimingGiftId] = useState<string | null>(null);
+
   const [newRoomName, setNewRoomName] = useState('');
   const [newRoomMode, setNewRoomMode] = useState<'freeroam' | 'race'>('freeroam');
   const [newRoomPublic, setNewRoomPublic] = useState(true);
@@ -88,6 +117,13 @@ export const SocialModal: React.FC<SocialModalProps> = ({
   const [roomBusy, setRoomBusy] = useState(false);
   const [roomCounts, setRoomCounts] = useState<Record<string, number>>({});
   const [chatInput, setChatInput] = useState('');
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab);
+      setGiftMsg(null);
+    }
+  }, [open, initialTab]);
 
   useEffect(() => {
     if (!open) return;
@@ -241,6 +277,64 @@ export const SocialModal: React.FC<SocialModalProps> = ({
     if (!text) return;
     onSendChat(text);
     setChatInput('');
+  };
+
+  const handleSelectGiftFriend = (uid: string, name: string, code: string) => {
+    setGiftTargetUid(uid);
+    setGiftTargetName(name);
+    setGiftTargetQuery(`${name} (${code})`);
+    setGiftMsg(null);
+    setTab('gifts');
+  };
+
+  const handleSendGift = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profile) return;
+    const numericAmount = Math.floor(Number(giftAmountInput.replace(/[^0-9]/g, '')));
+    if (!giftTargetUid && !giftTargetQuery.trim()) {
+      setGiftMsg({ ok: false, text: 'Enter a friend\'s @username, Friend Code, or pick a friend.' });
+      return;
+    }
+    setGiftBusy(true);
+    setGiftMsg(null);
+    try {
+      const res = await sendMoneyGift({
+        fromUid: profile.uid,
+        fromName: profile.displayName,
+        isCreator: wallet.isCreator,
+        recipientUid: giftTargetUid || undefined,
+        recipientName: giftTargetName || undefined,
+        recipientQuery: giftTargetUid ? undefined : giftTargetQuery,
+        amount: numericAmount,
+        note: giftNoteInput,
+      });
+      setGiftMsg({ ok: res.ok, text: res.message });
+      if (res.ok) {
+        onGiftSent(typeof res.newCash === 'number' ? res.newCash : null, res.message);
+        setGiftNoteInput('');
+      }
+    } catch (err) {
+      setGiftMsg({ ok: false, text: err instanceof Error ? err.message : 'Failed to send gift.' });
+    } finally {
+      setGiftBusy(false);
+    }
+  };
+
+  const handleClaimGift = async (gift: MoneyGiftDoc) => {
+    if (!profile) return;
+    setClaimingGiftId(gift.giftId);
+    setGiftMsg(null);
+    try {
+      const res = await claimMoneyGift(profile.uid, gift.giftId, wallet.isCreator);
+      setGiftMsg({ ok: res.ok, text: res.message });
+      if (res.ok) {
+        onGiftClaimed(res.newCash ?? wallet.cash, res.message);
+      }
+    } catch (err) {
+      setGiftMsg({ ok: false, text: err instanceof Error ? err.message : 'Failed to claim gift.' });
+    } finally {
+      setClaimingGiftId(null);
+    }
   };
 
   return (
@@ -437,6 +531,21 @@ export const SocialModal: React.FC<SocialModalProps> = ({
                   {incomingPending.length > 0 && (
                     <span className="ml-0.5 rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">
                       {incomingPending.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTab('gifts')}
+                  className={`flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+                    tab === 'gifts' ? 'bg-emerald-500 text-slate-950' : 'bg-slate-900 text-slate-300 hover:bg-slate-800'
+                  }`}
+                >
+                  <Gift className="w-3.5 h-3.5" />
+                  Gift Money
+                  {incomingGifts.length > 0 && (
+                    <span className="ml-0.5 rounded-full bg-rose-500 px-1.5 text-[10px] font-bold text-white">
+                      {incomingGifts.length}
                     </span>
                   )}
                 </button>
@@ -651,6 +760,183 @@ export const SocialModal: React.FC<SocialModalProps> = ({
                     </div>
                   </div>
                 </div>
+              ) : tab === 'gifts' ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {/* Left: Send Money Gift */}
+                  <form
+                    onSubmit={handleSendGift}
+                    className="rounded-xl border border-emerald-400/25 bg-slate-900/90 p-3 space-y-2.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <Gift className="w-4 h-4 text-emerald-400" />
+                        Send Money Gift
+                      </div>
+                      <span
+                        className={`rounded-md px-2 py-0.5 font-mono-num text-[10px] font-bold ${
+                          wallet.isCreator
+                            ? 'bg-amber-500/20 border border-amber-400/40 text-amber-300'
+                            : 'bg-slate-950 border border-white/15 text-emerald-300'
+                        }`}
+                      >
+                        {wallet.isCreator ? '∞ Creator' : formatCash(wallet.cash, false)}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-semibold text-slate-400">
+                        Recipient (@username or Friend Code)
+                      </label>
+                      <input
+                        type="text"
+                        value={giftTargetQuery}
+                        onChange={(e) => {
+                          setGiftTargetQuery(e.target.value);
+                          setGiftTargetUid('');
+                          setGiftTargetName('');
+                        }}
+                        placeholder="e.g. @SpeedKing or APX7K2Q"
+                        className="w-full rounded-lg border border-white/15 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
+                      />
+                    </div>
+
+                    {acceptedFriends.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="text-[10px] text-slate-400">Quick pick a friend:</div>
+                        <div className="flex flex-wrap gap-1">
+                          {acceptedFriends.map((f) => {
+                            const isSender = profile?.uid === f.fromUid;
+                            const fUid = isSender ? f.toUid : f.fromUid;
+                            const fName = isSender ? f.toName : f.fromName;
+                            const fCode = isSender ? f.toCode : f.fromCode;
+                            const selected = giftTargetUid === fUid;
+                            return (
+                              <button
+                                key={f.id}
+                                type="button"
+                                onClick={() => handleSelectGiftFriend(fUid, fName, fCode)}
+                                className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold transition-colors ${
+                                  selected
+                                    ? 'border-emerald-300 bg-emerald-500 text-slate-950'
+                                    : 'border-white/15 bg-slate-950 text-slate-200 hover:bg-slate-800'
+                                }`}
+                              >
+                                {fName}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-semibold text-slate-400">
+                        Amount (max ${((wallet.isCreator ? MAX_CREATOR_GIFT : MAX_PLAYER_GIFT)).toLocaleString('en-US')})
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={wallet.isCreator ? MAX_CREATOR_GIFT : MAX_PLAYER_GIFT}
+                        value={giftAmountInput}
+                        onChange={(e) => setGiftAmountInput(e.target.value)}
+                        className="w-full rounded-lg border border-white/15 bg-slate-950 px-2.5 py-1.5 font-mono-num text-xs text-white focus:outline-none focus:border-emerald-400"
+                      />
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {(wallet.isCreator
+                          ? [1000, 10000, 50000, 250000, 1000000]
+                          : [500, 1000, 2500, 10000, 50000]
+                        ).map((amt) => (
+                          <button
+                            key={amt}
+                            type="button"
+                            onClick={() => setGiftAmountInput(String(amt))}
+                            className="rounded border border-white/15 bg-slate-950 hover:bg-slate-800 px-2 py-0.5 font-mono-num text-[10px] text-emerald-300"
+                          >
+                            ${amt >= 1000000 ? `${amt / 1000000}M` : amt >= 1000 ? `${amt / 1000}K` : amt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <input
+                      type="text"
+                      maxLength={60}
+                      value={giftNoteInput}
+                      onChange={(e) => setGiftNoteInput(e.target.value)}
+                      placeholder="Optional note (e.g. Enjoy the new car!)"
+                      className="w-full rounded-lg border border-white/15 bg-slate-950 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-400"
+                    />
+
+                    {wallet.isCreator && (
+                      <div className="text-[10px] text-amber-300/90">
+                        Creator Mode: gifts do not deduct from your ∞ balance.
+                      </div>
+                    )}
+
+                    {giftMsg && (
+                      <div className={`text-[11px] font-medium ${giftMsg.ok ? 'text-emerald-300' : 'text-rose-300'}`}>
+                        {giftMsg.text}
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={giftBusy}
+                      className="w-full rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 py-2 text-xs font-bold text-slate-950 transition-colors"
+                    >
+                      {giftBusy ? 'Sending Gift...' : 'Send Money Gift'}
+                    </button>
+                  </form>
+
+                  {/* Right: Incoming Gifts Inbox */}
+                  <div className="rounded-xl border border-white/10 bg-slate-900/90 p-3 flex flex-col">
+                    <div className="text-xs font-bold text-white mb-2 flex items-center justify-between">
+                      <span>Incoming Gifts ({incomingGifts.length})</span>
+                      <span className="text-[10px] font-normal text-slate-400">Tap Claim to collect</span>
+                    </div>
+                    <div className="flex-1 max-h-64 overflow-y-auto space-y-2">
+                      {incomingGifts.length === 0 ? (
+                        <div className="text-[11px] text-slate-500 py-8 text-center">
+                          No pending money gifts right now. Share your @username ({profile?.username ? `@${profile.displayName}` : profile?.friendCode}) so friends can gift you cash!
+                        </div>
+                      ) : (
+                        incomingGifts.map((g) => (
+                          <div
+                            key={g.giftId}
+                            className="rounded-lg border border-emerald-400/35 bg-slate-950 p-2.5 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-mono-num text-sm font-bold text-emerald-300">
+                                  +${g.amount.toLocaleString('en-US')}
+                                </span>
+                                {g.isCreatorGift && (
+                                  <span className="rounded bg-amber-500/20 border border-amber-400/40 px-1.5 py-0.5 text-[9px] font-bold text-amber-300">
+                                    Creator Gift
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[11px] text-slate-300 truncate">
+                                From <span className="font-semibold text-white">{g.fromName}</span>
+                              </div>
+                              {g.note && (
+                                <div className="text-[10px] text-slate-400 italic truncate">&ldquo;{g.note}&rdquo;</div>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={claimingGiftId === g.giftId}
+                              onClick={() => void handleClaimGift(g)}
+                              className="shrink-0 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 px-3 py-1.5 text-[11px] font-bold text-slate-950"
+                            >
+                              {claimingGiftId === g.giftId ? '...' : 'Claim'}
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {/* Left: Add Friend + Pending */}
@@ -759,6 +1045,7 @@ export const SocialModal: React.FC<SocialModalProps> = ({
                       ) : (
                         acceptedFriends.map((f) => {
                           const isSender = profile?.uid === f.fromUid;
+                          const fUid = isSender ? f.toUid : f.fromUid;
                           const name = isSender ? f.toName : f.fromName;
                           const code = isSender ? f.toCode : f.fromCode;
                           return (
@@ -770,13 +1057,23 @@ export const SocialModal: React.FC<SocialModalProps> = ({
                                 <div className="text-xs font-semibold text-white">{name}</div>
                                 <div className="font-mono-num text-[10px] text-amber-400">{code}</div>
                               </div>
-                              <button
-                                type="button"
-                                onClick={() => void removeFriendRequest(f.id)}
-                                className="rounded border border-white/15 bg-slate-800 hover:bg-rose-600 px-2 py-1 text-[10px] text-slate-300 hover:text-white"
-                              >
-                                Remove
-                              </button>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => handleSelectGiftFriend(fUid, name, code)}
+                                  className="flex items-center gap-1 rounded bg-emerald-500 hover:bg-emerald-400 px-2 py-1 text-[10px] font-bold text-slate-950"
+                                >
+                                  <Gift className="w-3 h-3" />
+                                  Gift
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => void removeFriendRequest(f.id)}
+                                  className="rounded border border-white/15 bg-slate-800 hover:bg-rose-600 px-2 py-1 text-[10px] text-slate-300 hover:text-white"
+                                >
+                                  Remove
+                                </button>
+                              </div>
                             </div>
                           );
                         })
